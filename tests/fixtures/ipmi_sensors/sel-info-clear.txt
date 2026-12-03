@@ -1,0 +1,14 @@
+SEL Information
+Version          : 1.5 (v1.5, v2 compliant)
+Entries          : 0
+Free Space       : 10240 bytes
+Percent Used     : 0%
+Last Add Time    : Not Available
+Last Del Time    : 10/01/2020 11:20:34 AM EDT
+Overflow         : false
+Supported Cmds   : 'Reserve' 'Get Alloc Info'
+# of Alloc Units : 512
+Alloc Unit Size  : 20
+# Free Units     : 512
+Largest Free Blk : 512
+Max Record Size  : 20

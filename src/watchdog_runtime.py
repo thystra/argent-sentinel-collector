@@ -169,4 +169,98 @@ def deduplicate(values: Iterable[str]) -> list[str]:
     return result
 
 
+# --- alert dedupe shared by observe-only sensor modules --------------------
+#
+# A module that watches several independent conditions (one per fan, one per
+# disk, ...) cannot rely on the runner's status-rank transitions alone: a
+# second disk crossing a threshold while the module is already ``critical`` is
+# the same status.  These helpers keep a per-condition ``announced`` map in the
+# module's ``runtime`` state and report only conditions that are new or got
+# worse.  The runner sends mail for such a result because the module sets
+# ``event: "alert-update"``.
+
+ALERT_EMAIL = 1   # administrators (email)
+ALERT_PAGE = 2    # administrators and emergency recipients (SMS)
+ALERT_URGENT = 3  # same recipients, marked URGENT in the summary
+
+
+def reconcile_alerts(
+    levels: Mapping[str, int],
+    announced: Mapping[str, Any] | None,
+    *,
+    reset: bool = False,
+) -> dict[str, Any]:
+    """Compare the current alert levels with what was already announced.
+
+    ``levels`` maps a stable condition key to its level now.  ``announced``
+    is the map saved by the previous run.  A condition is announced when it is
+    new or its level is higher than the level last announced; a lower level
+    (including after a clear) re-arms it.  ``reset`` forgets everything (used
+    after a failed mail delivery so the alert is sent again).
+    """
+
+    prior: dict[str, int] = {}
+    if not reset and isinstance(announced, Mapping):
+        for key, value in announced.items():
+            try:
+                prior[str(key)] = int(value)
+            except (TypeError, ValueError):
+                continue
+    current = {str(key): int(value) for key, value in levels.items() if int(value) > 0}
+    announce = {key: level for key, level in current.items() if level > prior.get(key, 0)}
+    cleared = sorted(key for key in prior if key not in current)
+    return {"announce": announce, "announced": current, "cleared": cleared}
+
+
+def alert_result(
+    alerts: Mapping[str, Mapping[str, Any]],
+    previous: Mapping[str, Any],
+    *,
+    healthy_summary: str,
+    metrics: Mapping[str, Any],
+    details: Mapping[str, Any],
+    public_details: Mapping[str, Any],
+    started: float,
+    summary_limit: int = 400,
+    runtime_extra: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build the module result for a set of ``{key: {"level", "text"}}`` alerts."""
+
+    runtime = previous.get("runtime") if isinstance(previous.get("runtime"), Mapping) else {}
+    reset = bool(previous.get("notification_delivery_failed"))
+    levels = {key: int(item["level"]) for key, item in alerts.items()}
+    outcome = reconcile_alerts(levels, runtime.get("announced"), reset=reset)
+    top = max(levels.values(), default=0)
+    status = "critical" if top >= ALERT_PAGE else "warning" if top >= ALERT_EMAIL else "healthy"
+    ordered = sorted(alerts.items(), key=lambda pair: (-int(pair[1]["level"]), pair[0]))
+    if ordered:
+        summary = "; ".join(str(item["text"]) for _, item in ordered)
+        if top >= ALERT_URGENT:
+            summary = "URGENT: " + summary
+    else:
+        summary = healthy_summary
+    if len(summary) > summary_limit:
+        summary = summary[: summary_limit - 3] + "..."
+    announce = outcome["announce"]
+    previous_status = str(previous.get("status", ""))
+    recovering = status == "healthy" and previous_status in {"warning", "critical", "error"}
+    return {
+        "status": status,
+        "severity": "urgent" if top >= ALERT_URGENT else "info" if status == "healthy" else status,
+        "summary": summary,
+        "metrics": dict(metrics),
+        "details": dict(details, alerts={key: dict(item) for key, item in ordered},
+                        announced_now=announce, cleared=outcome["cleared"]),
+        "public_details": dict(public_details),
+        "runtime": dict(runtime_extra or {}, announced=outcome["announced"]),
+        "event": "alert-update" if announce else "",
+        "notify_admin": bool(announce) or recovering,
+        "notify_emergency": any(level >= ALERT_PAGE for level in announce.values()),
+        # No page-level condition left: let the runner send the recovery SMS
+        # even while an email-level warning remains.
+        "emergency_clear": top < ALERT_PAGE,
+        "duration_ms": round((time.monotonic() - started) * 1000),
+    }
+
+
 # EOF: /home/alan/src/argent-sentinel-collector/src/watchdog_runtime.py

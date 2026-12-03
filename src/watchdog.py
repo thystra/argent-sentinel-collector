@@ -276,12 +276,16 @@ def send_state_notifications(
     current_failures = int(state.get("consecutive_failures", 0) or 0)
     threshold_crossed = previous_failures < threshold <= current_failures
 
+    # ``alert-update``: the module already deduplicated per condition and says
+    # something new (or worse) appeared, even though the overall status is
+    # unchanged (see watchdog_runtime.reconcile_alerts).
+    alert_update = event == "alert-update"
     should_admin = bool(state.get("notify_admin")) and (
-        recovered or event == "automatic-recovery" or threshold_crossed or
+        recovered or event == "automatic-recovery" or alert_update or threshold_crossed or
         ((transition or escalation) and current_failures >= threshold)
     )
     should_emergency = bool(state.get("notify_emergency")) and (
-        event == "automatic-recovery" or threshold_crossed or
+        event == "automatic-recovery" or alert_update or threshold_crossed or
         ((transition or escalation) and current_failures >= threshold)
     )
     hostname = _hostname(config)
@@ -290,7 +294,11 @@ def send_state_notifications(
     # is healthy again. ``emergency_paged`` is carried in the state file and
     # cleared as soon as the all-clear is sent, so it is sent exactly once
     # (and never for a module that did not page anyone).
-    emergency_recovery = bool(previous.get("emergency_paged")) and current_status == "healthy"
+    # A module may also declare the page-level condition gone while an
+    # email-level warning remains (``emergency_clear``, opt-in).
+    emergency_recovery = bool(previous.get("emergency_paged")) and (
+        current_status == "healthy" or bool(state.get("emergency_clear"))
+    )
     if should_admin:
         deliveries["admin"] = _mail(
             config,
@@ -582,6 +590,7 @@ def run_watchdog(
         "event": result.get("event", ""),
         "notify_admin": bool(result.get("notify_admin", False)),
         "notify_emergency": bool(result.get("notify_emergency", False)),
+        "emergency_clear": bool(result.get("emergency_clear", False)),
         "notification_failure_threshold": max(
             1, int(definition.get("notification_failure_threshold", 1) or 1)
         ),
