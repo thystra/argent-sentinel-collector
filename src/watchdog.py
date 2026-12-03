@@ -243,6 +243,15 @@ def _emergency_body(hostname: str, state: Mapping[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _emergency_recovery_body(hostname: str, state: Mapping[str, Any]) -> str:
+    return "\n".join([
+        f"{hostname} WATCHDOG RECOVERED",
+        str(state.get("display_name", state.get("id"))),
+        str(state.get("summary", "")),
+        f"Time: {state.get('checked_at')}",
+    ]) + "\n"
+
+
 def send_state_notifications(
     config: Mapping[str, Any],
     previous: Mapping[str, Any],
@@ -277,6 +286,11 @@ def send_state_notifications(
     )
     hostname = _hostname(config)
     deliveries: dict[str, Any] = {}
+    # Emergency recipients that were paged get one all-clear when the module
+    # is healthy again. ``emergency_paged`` is carried in the state file and
+    # cleared as soon as the all-clear is sent, so it is sent exactly once
+    # (and never for a module that did not page anyone).
+    emergency_recovery = bool(previous.get("emergency_paged")) and current_status == "healthy"
     if should_admin:
         deliveries["admin"] = _mail(
             config,
@@ -293,6 +307,20 @@ def send_state_notifications(
             _emergency_body(hostname, state),
             individual=True,
         )
+    if emergency_recovery:
+        deliveries["emergency_recovery"] = _mail(
+            config,
+            emergency,
+            f"[{hostname}] WATCHDOG RECOVERED",
+            _emergency_recovery_body(hostname, state),
+            individual=True,
+        )
+    paged = bool(previous.get("emergency_paged"))
+    if emergency_recovery:
+        paged = False
+    if should_emergency and any(item.get("success") for item in deliveries.get("emergency", [])):
+        paged = True
+    state["emergency_paged"] = paged
     if deliveries:
         state["notification_deliveries"] = deliveries
 
@@ -560,6 +588,7 @@ def run_watchdog(
         "definition_source": definition.get("_source"),
     }
     state["history"] = _history(previous, state)
+    state["emergency_paged"] = bool(previous.get("emergency_paged"))
     if notify:
         send_state_notifications(config, previous, state)
         deliveries = state.get("notification_deliveries", {})

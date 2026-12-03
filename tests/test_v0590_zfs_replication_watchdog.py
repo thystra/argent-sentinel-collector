@@ -25,8 +25,8 @@ from watchdogs import zfs_replication as zr  # noqa: E402
 
 FIX = ROOT / "tests" / "fixtures" / "zfs_replication"
 JOBS = {
-    "HIWRITE": {"target": "NEST-ARCHIVE-ZFS/HIWRITE-251231"},
-    "NEST-ZFS": {"target": "NEST-ARCHIVE-ZFS/NESTBackup", "skip_parent": True},
+    "HIWRITE": {"source": "HIWRITE", "target": "NEST-ARCHIVE-ZFS/HIWRITE-251231"},
+    "NEST-ZFS": {"source": "NEST-ZFS", "target": "NEST-ARCHIVE-ZFS/NESTBackup", "skip_parent": True},
 }
 
 
@@ -49,19 +49,17 @@ def render(name: str, now: int) -> str:
     return text
 
 
-def datasets(props: str, snaps: str, now: int) -> dict:
-    result = {}
-    for line in (FIX / props).read_text().splitlines():
-        name, mounted, readonly = line.split("\t")
-        result[name] = {"mounted": mounted == "yes", "readonly": readonly == "on",
-                        "newest_snapshot_epoch": None}
-    for line in render(snaps, now).splitlines():
-        snap, created = line.split("\t")
-        name = snap.split("@")[0]
-        cur = result[name]["newest_snapshot_epoch"]
-        result[name]["newest_snapshot_epoch"] = max(int(created), cur or 0)
-    result.pop("NEST-ARCHIVE-ZFS/NESTBackup")  # skip_parent
-    return result
+def source_side(text: str) -> str:
+    """Archive snapshot lines renamed to their source datasets (all common)."""
+    return (text.replace("NEST-ARCHIVE-ZFS/HIWRITE-251231", "HIWRITE")
+            .replace("NEST-ARCHIVE-ZFS/NESTBackup", "NEST-ZFS"))
+
+
+def datasets(props: str, snaps: str, now: int, config=None, extra_source: str = "") -> dict:
+    target = render(snaps, now)
+    return zr.build_datasets((FIX / props).read_text().splitlines(),
+                             (source_side(target) + extra_source).splitlines(),
+                             target.splitlines(), config or CONFIG)
 
 
 CONFIG = {"jobs": JOBS, "readonly_required": ["NEST-ARCHIVE-ZFS/NESTBackup/"],
@@ -163,7 +161,8 @@ class EvaluateFixtureTests(unittest.TestCase):
 
 FAKE_ZFS = """#!/bin/sh
 case "$*" in
-  *snapshot*) cat "{dir}/snaps.txt" ;;
+  *snapshot*NEST-ARCHIVE-ZFS*) cat "{dir}/snaps.txt" ;;
+  *snapshot*) sed -e 's#NEST-ARCHIVE-ZFS/HIWRITE-251231#HIWRITE#' -e 's#NEST-ARCHIVE-ZFS/NESTBackup#NEST-ZFS#' "{dir}/snaps.txt" ;;
   *) cat "{dir}/props.txt" ;;
 esac
 """
@@ -256,8 +255,10 @@ class RunnerDeliveryTests(unittest.TestCase):
         state = self.step("ledger-recovered.jsonl")
         self.assertEqual(state["status"], "healthy", state["summary"])
         mails = self.mails()[3:]
-        self.assertEqual(len(mails), 1)
+        self.assertEqual(len(mails), 2)
         self.assertIn("watchdog healthy admin@example.invalid", mails[0])
+        # the emergency recipients that were paged get one all-clear too
+        self.assertTrue(mails[1].startswith("-s [nidhoggur.test] WATCHDOG RECOVERED pager@example.invalid"))
         self.assertEqual(state["consecutive_failures"], 0)
         self.assertFalse(state["notification_delivery_failed"])
 

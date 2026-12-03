@@ -1,0 +1,26 @@
+  pool: NEST-ARCHIVE-ZFS
+ state: DEGRADED
+status: One or more devices has been taken offline by the administrator.
+	Sufficient replicas exist for the pool to continue functioning in a
+	degraded state.
+action: Online the device using 'zpool online' or replace the device with
+	'zpool replace'.
+  scan: resilvered 1.38M in 00:02:36 with 0 errors on Wed Dec  2 12:15:57 2026
+config:
+
+	NAME                                   STATE     READ WRITE CKSUM
+	NEST-ARCHIVE-ZFS                       DEGRADED     0     0     0
+	  mirror-0                             DEGRADED     0     0     0
+	    ata-ST16000NT001-3LV101_ZR5G164B   ONLINE       0     0     0
+	    ata-ST16000NE000-2RW103_ZL2HQTKC   ONLINE       0     0     0
+	    ata-ST16000NT001-3LV101_ZRS21WJV   OFFLINE      0     0     0
+	  mirror-1                             DEGRADED     0     0     0
+	    ata-ST16000NT001-3LV101_ZRS1ZD0C   ONLINE       0     0     0
+	    scsi-35000c500cbb9bca7             ONLINE       0     0     0
+	    ata-ST16000NE000-2RW103_ZL2PPP73   OFFLINE      0     0     0
+	  mirror-2                             DEGRADED     0     0     0
+	    ata-ST16000NT001-3LV101_ZRS1Z4ST   ONLINE       0     0     0
+	    ata-ST16000NM001G-2KK103_WL20FEWW  ONLINE       0     0     0
+	    ata-ST16000NE000-2RW103_ZL2BN385   OFFLINE      0     0     0
+
+errors: No known data errors

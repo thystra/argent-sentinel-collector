@@ -149,21 +149,85 @@ before email is sent. No PHP restart is available in 0.5.5.1.
 ### ZFS replication (Syncoid)
 
 Observe-only, packaged disabled (`40-zfs_replication.json`). It reads a
-per-run ledger (`ledger_file`, JSON lines `{"epoch", "job", "event":
-attempt|success|failure|skip, "rc"}`) written by the site's Syncoid cron
-wrapper, plus read-only `zfs list`, `zpool status` and `systemctl show`
-output. It never runs Syncoid, takes the replication lock or changes ZFS.
+per-run ledger (`ledger_file`) written by the Syncoid cron scripts
+(family-infrastructure role `zfs_syncoid_jobs`, library `syncoid-ledger.sh`;
+one JSON line per event: `{"epoch", "ts", "job", "event", "run", "host",
+"rc", "duration_s", "reason"}` with `event` `attempt` = start, `skip` = lock
+held, `success` / `failure` = end), plus read-only `zfs list`, `zpool status`,
+`zpool history` and `systemctl show` output. It never runs Syncoid, takes the
+replication lock or changes ZFS. `jobs` maps each job to its `source` and
+`target` dataset (both required).
 
 - a single lock skip is recorded (summary note, `skip` counter);
 - warning: `skip_warn_consecutive` (3) skips in a row, a failed last run,
   `warn_hours_without_success` (3) without success, no attempt within
   `max_hours_between_attempts`, archive lag over `lag_warn_hours`,
   read-only drift under `readonly_required`, failed or missing
-  maintenance (`maintenance_units`, `scrub_pools`);
+  maintenance (`maintenance_units`, `scrub_pools`), pool problems
+  (`pool_health`);
 - critical (emergency recipients too): `critical_hours_without_success`
   (6) without success, archive lag over `lag_critical_hours`, or any
   mounted archive dataset;
-- the runner sends the recovery report when the state returns to healthy.
+- the runner sends the recovery report when the state returns to healthy,
+  and (all modules) a one-time `WATCHDOG RECOVERED` message to the emergency
+  recipients that were paged, when the module is healthy again.
+
+**Lag by GUID.** Per archive dataset the lag is the age of the newest source
+snapshot that also exists on the archive (same GUID, from `zfs list -t
+snapshot -o name,guid,creation` on both sides), so a stalled source or a
+same-named but different snapshot cannot hide a gap. `missing` source
+snapshots are listed. An archive dataset with no source is not alarmed on
+(`details.no_source`); a source dataset missing on the archive, or with no
+common snapshot, warns.
+
+**Excluded datasets (`exclude_datasets`).** Exact names, or a prefix when the
+entry ends in `/`. Two entries ship in the packaged config (Alan, 2026-12-03):
+
+- `NEST-ARCHIVE-ZFS/NESTBackup`, the parent dataset: kept, empty by design
+  (`--skip-parent`), so it never alerts. Only this exact dataset is excluded;
+  its children stay monitored.
+- `NEST-ARCHIVE-ZFS/NESTBackup/nest/homefolders`: kept; it may be empty
+  because it is empty on nest and not in use, so having no recent snapshots
+  does not alert.
+
+Neither dataset is retired or touched. The stray empty `NEST-ARCHIVE-ZFS/NESTBackups`
+is not listed and is not touched either.
+
+**Scrub vs resilver (`scrub_pools`).** Only a scrub counts. When the last scan
+is a resilver (or none) the last scrub start is taken from `zpool history`
+(`zpool scrub POOL`), shown separately under `last_scrub`, or reported as
+"last scrub unknown" in the notes. Unknown is never a warning; a known scrub
+older than `max_age_days` is. A scrub in progress is a note.
+
+**Pool health (`pool_health`).** Per pool: `{"pool", "expected_offline_per_mirror",
+"expected_offline" (serial substrings), "accepted_errors" ({device substring:
+{"read","write","cksum"}})}`. `NEST-ARCHIVE-ZFS` DEGRADED with exactly one
+expected OFFLINE member per 3-way mirror (`ZRS21WJV`, `ZL2PPP73`, `ZL2BN385`
+on 2026-12-03; the slice rotates about monthly, so update the list) is the
+expected state and does not alert. A second OFFLINE member in a mirror, an
+unlisted OFFLINE member, FAULTED/UNAVAIL/REMOVED members, any read, write or
+checksum error above `accepted_errors`, data errors, scan errors, or an
+unexplained DEGRADED state still warn. Other pools must be ONLINE.
+
+**Read-only (`readonly_required`, `readonly_pending`).** Datasets under
+`readonly_required` warn when `readonly=off`. Entries not yet enforced on the
+host (the HIWRITE tree, until the readonly change is applied) go in
+`readonly_pending`: reported as info, never a warning. Move the entry to
+`readonly_required` after the change is applied.
+
+**Maintenance marker (`maintenance_marker_file`, default
+`/var/lib/argentwolf/zfs-syncoid/maintenance.json`).** For a planned lock hold longer
+than about 2 h, an operator writes a JSON file with `reason`, `created_by` and
+an explicit `expires_at` (epoch seconds, or ISO time with offset), optionally
+`created_at` and `jobs`. While it is active and a job's newest outcome is a
+lock `skip` (and the last run that really executed did not fail), the lock-hold
+alerts for that job are muted: consecutive skips, hours without success and the
+archive lag of its datasets (listed under `suppressed` in the notes). Nothing
+else is muted: failures, mounts, read-only drift, pool health and maintenance
+checks. A marker that is expired, malformed, missing a field, group/world
+writable, or whose expiry is more than `maintenance_marker_max_hours` (12,
+range 2-72) away is ignored and logged (`details.maintenance_marker`, a note and
+a warning in the journal), so a forgotten marker cannot silence alerts.
 
 ## Commands
 
