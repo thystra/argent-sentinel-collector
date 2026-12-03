@@ -41,4 +41,3 @@ ID# ATTRIBUTE_NAME          FLAG     VALUE WORST THRESH TYPE      UPDATED  WHEN_
 240 Head_Flying_Hours       0x0000   100   253   000    Old_age   Offline      -       33656h+58m+15.891s
 241 Total_LBAs_Written      0x0000   100   253   000    Old_age   Offline      -       106914280252
 242 Total_LBAs_Read         0x0000   100   253   000    Old_age   Offline      -       554054721302
-

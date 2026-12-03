@@ -36,4 +36,3 @@ ID# ATTRIBUTE_NAME          FLAG     VALUE WORST THRESH TYPE      UPDATED  WHEN_
 199 SATA_CRC_Error_Count    0x0032   100   100   000    Old_age   Always       -       296
 231 SSD_Life_Left           0x0000   097   097   000    Old_age   Offline      -       97
 246 Total_Erase_Count       0x0000   100   100   000    Old_age   Offline      -       14332560
-

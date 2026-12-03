@@ -33,4 +33,3 @@ Accumulated start-stop cycles:  177
 Specified load-unload count over device lifetime:  600000
 Accumulated load-unload cycles:  36792
 Elements in grown defect list: 0
-

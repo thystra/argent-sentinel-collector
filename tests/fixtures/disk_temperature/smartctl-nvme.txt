@@ -38,4 +38,3 @@ Warning  Comp. Temperature Time:    0
 Critical Comp. Temperature Time:    0
 Temperature Sensor 1:               51 Celsius
 Temperature Sensor 2:               39 Celsius
-
