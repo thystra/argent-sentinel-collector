@@ -1,3 +1,68 @@
+## 0.5.8.2 (unreleased — collector lock retry, timer pause, timer re-arm)
+
+Fixes found rolling 0.5.8.1 out on nidhoggur (2026-12-03). Not tagged,
+released or deployed.
+
+### Fix: collector lock still lost to a long dashboard snapshot
+
+- During the 0.5.8.1 install the server `postinst` waited 45 s for
+  `/run/argent-sentinel/collector.lock`, lost it to
+  `argent-sentinel-dashboard-snapshot` and left `argent-sentinel-server`
+  half-configured (collector timer and API down). At 5:05 PM the
+  `argent-sentinel-report-batch` `ExecStartPre` `migrate` waited 45 s, exited 1
+  with "Another collector process is already running" while the snapshot held
+  the lock for about 52 s (26.6 s CPU), and no reports were sent.
+- `migrate` now first does a lock-free, read-only check
+  (`schema_is_current()`, SQLite `mode=ro`). When the database's
+  `schema_version` and the new `schema_app_version` stamp (written by
+  `StateDB.install()`) both match this build it prints
+  `"migrated": false, "reason": "schema-current"` and exits 0 without taking
+  the collector lock. A `migrate --backup-dir` (the package `postinst`) always
+  takes the locked path so the pre-migration backup is still made. Any other state (no database, an
+  older release's database, a different version, any SQLite error) falls back
+  to the previous locked migration, so the first `migrate` after every package
+  upgrade still migrates and backs up as before.
+- New config keys `lock_retry_attempts` (default 2, 0–10) and
+  `lock_retry_backoff_seconds` (default 15, 0–120). After a full
+  `lock_wait_seconds` wait expires, `migrate`, `protection-state-refresh` and
+  `argent-sentinel-report-batch` sleep the backoff (doubling each retry, capped
+  at 120 s) and wait again, up to `lock_retry_attempts` more times, so the
+  default tolerates a holder of roughly 45 + 15 + 45 + 30 + 45 = 180 s. A holder
+  that outlasts every attempt still produces the same error and exit 1.
+  `lock_wait_seconds: 0` still means fail fast and ignores the retry keys.
+  `run` and `ban-sync-merge` are unchanged (`run` still reports `lock-busy`).
+- `argent-sentinel-server` `preinst` now also stops the dashboard-snapshot and
+  report-batch timers (as well as the collector timer) and records which of
+  the three were active in `/run/argent-sentinel-paused-timers`. `postinst`
+  pauses all three for the whole configure step, waits up to 120 s for an
+  in-flight collector, snapshot or report batch (it stops the first two after
+  that, never a report batch), and restores exactly the timers that were
+  active from an `EXIT` trap, including when configuration fails and in
+  `abort-upgrade`/`abort-remove`/`abort-deconfigure`.
+
+### Fix: monotonic timers dead after boot (issue #13)
+
+- The every-minute timers used `OnBootSec` plus `OnUnitActiveSec`. If
+  `OnBootSec` had passed without a run and the service had not run since boot,
+  `OnUnitActiveSec` had no reference point and the timer sat
+  `active (elapsed)` with no NEXT; restarting the timer did not help.
+  `argent-sentinel-collector`, `-agent`, `-watchdog` and `-fail2ban-export`
+  now use `OnActiveSec=1min` (relative to the timer becoming active) instead of
+  `OnBootSec=2min`; `-dashboard-snapshot` (45 s), `-nginx-429-export` (90 s) and
+  `-awstats` (5 min) get the same change with their existing delays. A timer
+  restart, or a start after boot, now always schedules a first run. Calendar
+  timers (`report-batch`, `review-digest`, `nginx-logrotate`) are unchanged.
+  Fixes #13.
+
+### Rollback
+
+- Reinstall `0.5.8.1-1` (all four packages in one APT transaction on
+  nidhoggur; `common` and `agent` on hermod). The new config keys are ignored
+  by 0.5.8.1. To get the old lock behaviour without a rollback, set
+  `lock_wait_seconds: 0`.
+- A runtime database stamped `schema_app_version` 0.5.8.2 is compatible with
+  0.5.8.1.
+
 ## 0.5.8.1 (unreleased — collector lock wait)
 
 ### Fix: collector lock contention (nidhoggur ExecStartPre migrate failures)

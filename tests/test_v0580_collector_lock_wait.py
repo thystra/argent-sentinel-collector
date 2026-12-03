@@ -194,9 +194,12 @@ class ExampleAndUnitTests(unittest.TestCase):
     def test_every_collector_lock_taker_uses_the_bounded_wait(self) -> None:
         for name in ("src/collector.py", "src/report_batcher.py"):
             text = (ROOT / name).read_text(encoding="utf-8")
-            for line in text.splitlines():
+            lines = text.splitlines()
+            for index, line in enumerate(lines):
                 if "with process_lock(" in line:
-                    self.assertIn("lock_wait_seconds(config)", line, f"{name}: {line.strip()}")
+                    # The call may span a few lines (retry policy since 0.5.8.2).
+                    statement = " ".join(lines[index:index + 4])
+                    self.assertIn("lock_wait_seconds(config)", statement, f"{name}: {line.strip()}")
 
 
 if __name__ == "__main__":

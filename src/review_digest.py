@@ -21,7 +21,7 @@ import urllib.parse
 
 import collector
 
-APP_VERSION = "0.5.8.1"
+APP_VERSION = "0.5.8.2"
 UTC = dt.timezone.utc
 CRAWLER_IDENTITIES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("crawler:meta-externalagent", re.compile(r"(?:meta-externalagent|facebookexternalhit)", re.I)),

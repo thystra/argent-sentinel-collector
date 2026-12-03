@@ -81,3 +81,16 @@ rotation is recorded.
 
 Set `"lock_wait_seconds": 0` in `/etc/argent-sentinel/collector.json` for the
 old behaviour without a downgrade, or reinstall the previous package.
+
+## 0.5.8.2 follow-up: a snapshot longer than one wait
+
+On 2026-12-03 the dashboard snapshot held the lock for about 52 s (26.6 s CPU),
+longer than `lock_wait_seconds` (45). The server `postinst` and the 5:05 PM
+report-batch `ExecStartPre` `migrate` both gave up. 0.5.8.2 therefore:
+
+- skips `migrate`, lock-free, when the schema is already current;
+- retries the lock (`lock_retry_attempts`, `lock_retry_backoff_seconds`) for
+  `migrate`, `protection-state-refresh` and `argent-sentinel-report-batch`;
+- pauses the three lock-taking timers during package configuration.
+
+`lock_wait_seconds: 0` still means fail fast and disables the retry.

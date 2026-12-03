@@ -32,7 +32,7 @@ from review_queue import (
     utc_text,
 )
 
-APP_VERSION = "0.5.8.1"
+APP_VERSION = "0.5.8.2"
 UTC = dt.timezone.utc
 DEFAULTS: dict[str, Any] = {
     "state_db": "/var/lib/argent-sentinel/collector/state.sqlite3",
