@@ -19,8 +19,9 @@
   holder stays visible. No systemd sandbox, timer or unit change.
 - Investigation notes: `docs/collector-lock-contention.md`.
 - Rollback: set `lock_wait_seconds: 0` for the old fail-fast behaviour, or
-  reinstall `0.5.8.0-1`. This release does not include the in-progress
-  recovered-SMS / zfs_replication work.
+  reinstall `0.5.8.0-1`. PR #9's body named `0.5.7.0-1` by mistake; the
+  correct rollback package is `0.5.8.0-1`. This release does not include
+  the in-progress recovered-SMS / zfs_replication work.
 
 ## 0.5.8.0 (unreleased — cross-node ban sync)
 
