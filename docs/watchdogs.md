@@ -155,8 +155,7 @@ one JSON line per event: `{"epoch", "ts", "job", "event", "run", "host",
 "rc", "duration_s", "reason"}` with `event` `attempt` = start, `skip` = lock
 held, `success` / `failure` = end), plus read-only `zfs list`, `zpool status`,
 `zpool history` and `systemctl show` output. It never runs Syncoid, takes the
-replication lock or changes ZFS. `jobs` maps each job to its `source` and
-`target` dataset (both required).
+replication lock or changes ZFS. `jobs` maps each job to its `source` and `target` dataset (both required). The packaged definition ships `jobs: {}` and is valid while disabled, so `validate-config` passes with no local override. Enabling the module without a local `jobs` map is a configuration error.
 
 - a single lock skip is recorded (summary note, `skip` counter);
 - warning: `skip_warn_consecutive` (3) skips in a row, a failed last run,

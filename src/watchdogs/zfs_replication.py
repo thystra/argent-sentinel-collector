@@ -55,9 +55,17 @@ def validate(config: Mapping[str, Any]) -> list[str]:
         errors.append("mode must be observe")
     if not str(config.get("ledger_file", "")).startswith("/"):
         errors.append("ledger_file must be an absolute path")
-    jobs = config.get("jobs")
-    if not isinstance(jobs, Mapping) or not jobs:
-        errors.append("jobs must map job names to {target: dataset}")
+    jobs = config.get("jobs", {})
+    if not isinstance(jobs, Mapping):
+        errors.append("jobs must map job names to {source, target} datasets")
+    elif not jobs:
+        # Empty jobs is the packaged default. Other modules (unbound, php_fpm)
+        # only require host-specific settings when the module is enabled, so
+        # a generic install can validate-config with no local override.
+        if config.get("enabled"):
+            errors.append(
+                "jobs must map job names to {source, target} datasets when the module is enabled"
+            )
     else:
         for name, job in jobs.items():
             if not isinstance(job, Mapping) or not str(job.get("target", "")):
