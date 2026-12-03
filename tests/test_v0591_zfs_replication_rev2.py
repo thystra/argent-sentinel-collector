@@ -648,6 +648,52 @@ class ValidateTests(unittest.TestCase):
         self.assertTrue(zr.validate(dict(good, pool_health=[{"nope": 1}])))
 
 
+class EmptyJobsValidationTests(unittest.TestCase):
+    """Packaged jobs: {} must validate while disabled (validate-config on a
+    generic install) and must be a clear error once the module is enabled."""
+
+    def packaged(self):
+        return json.loads((ROOT / "config/watchdog.d/40-zfs_replication.json").read_text())
+
+    def test_disabled_empty_jobs_passes(self):
+        definition = self.packaged()
+        self.assertFalse(definition["enabled"])
+        self.assertEqual(definition["jobs"], {})
+        self.assertEqual(zr.validate(definition), [])
+        self.assertEqual(zr.validate(dict(definition, jobs={})), [])
+
+    def test_enabled_empty_jobs_is_a_config_error(self):
+        definition = self.packaged()
+        errors = zr.validate(dict(definition, enabled=True))
+        self.assertTrue(errors)
+        self.assertTrue(any("when the module is enabled" in error for error in errors), errors)
+        self.assertEqual(zr.validate(dict(definition, enabled=True, jobs=JOBS)), [])
+        # a non-object jobs value is always an error, disabled or not
+        self.assertTrue(zr.validate(dict(definition, jobs=[])))
+
+    def test_packaged_config_validate_config_passes_without_a_local_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = {
+                "schema_version": 1,
+                "package_config_dir": str(ROOT / "config/watchdog.d"),
+                "config_dir": str(root / "local"),  # empty: no operator override
+                "state_dir": str(root / "state"),
+                "incident_dir": str(root / "incidents"),
+                "lock_file": str(root / "lock"),
+                "notifications": {
+                    "enabled": False,
+                    "admin_recipients": [],
+                    "emergency_recipients": [],
+                },
+            }
+            definitions = watchdog.load_watchdogs(config)
+            self.assertIn("zfs_replication", definitions)
+            self.assertEqual(definitions["zfs_replication"]["jobs"], {})
+            self.assertFalse(definitions["zfs_replication"]["enabled"])
+            self.assertEqual(watchdog.validate_watchdogs(definitions), [])
+
+
 if __name__ == "__main__":
     unittest.main()
 

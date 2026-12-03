@@ -154,9 +154,11 @@ class EvaluateFixtureTests(unittest.TestCase):
         definition = json.loads((ROOT / "config/watchdog.d/40-zfs_replication.json").read_text())
         self.assertFalse(definition["enabled"])
         self.assertEqual(definition["mode"], "observe")
+        self.assertEqual(definition["jobs"], {})
+        self.assertEqual(zr.validate(definition), [])  # disabled + empty jobs is valid
         configured = dict(definition, jobs=JOBS)
         self.assertEqual(zr.validate(configured), [])
-        self.assertTrue(zr.validate(definition))  # no jobs yet
+        self.assertTrue(zr.validate(dict(definition, enabled=True)))  # enabled + empty jobs is an error
 
 
 FAKE_ZFS = """#!/bin/sh
