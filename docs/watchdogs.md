@@ -201,13 +201,23 @@ older than `max_age_days` is. A scrub in progress is a note.
 
 **Pool health (`pool_health`).** Per pool: `{"pool", "expected_offline_per_mirror",
 "expected_offline" (serial substrings), "accepted_errors" ({device substring:
-{"read","write","cksum"}})}`. `NEST-ARCHIVE-ZFS` DEGRADED with exactly one
-expected OFFLINE member per 3-way mirror (`ZRS21WJV`, `ZL2PPP73`, `ZL2BN385`
-on 2026-12-03; the slice rotates about monthly, so update the list) is the
-expected state and does not alert. A second OFFLINE member in a mirror, an
-unlisted OFFLINE member, FAULTED/UNAVAIL/REMOVED members, any read, write or
-checksum error above `accepted_errors`, data errors, scan errors, or an
-unexplained DEGRADED state still warn. Other pools must be ONLINE.
+{"read","write","cksum"}})}`. `accepted_errors` is a known baseline, not a mute:
+a counter at or below the listed value is accepted, and the module warns if the
+count rises above it. Unlisted counters default to 0, so any READ or WRITE error
+still reports unless it has its own baseline.
+
+The packaged definition ships the nidhoggur archive entry (Alan, 2026-12-03):
+
+- `NEST-ARCHIVE-ZFS` DEGRADED with exactly one expected OFFLINE member per
+  3-way mirror, serials pinned to `ZRS21WJV`, `ZL2PPP73` and `ZL2BN385`. A
+  different serial going offline (as happens when the off-site slice rotates)
+  raises an alert until the list is updated.
+- `accepted_errors` for `scsi-35000c500cbb9bca7` is CKSUM 6 only (the known
+  repaired errors). CKSUM 7 or any READ/WRITE error on that disk still warns.
+
+A second OFFLINE member in a mirror, an unlisted OFFLINE member,
+FAULTED/UNAVAIL/REMOVED members, data errors, scan errors, or an unexplained
+DEGRADED state still warn. Other pools must be ONLINE.
 
 **Read-only (`readonly_required`, `readonly_pending`).** Datasets under
 `readonly_required` warn when `readonly=off`. Entries not yet enforced on the

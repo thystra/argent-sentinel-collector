@@ -274,8 +274,9 @@ def assess_pool(status_text: str, spec: Mapping[str, Any]) -> dict[str, Any]:
     ``expected_offline_per_mirror`` per mirror (default 0) and, when
     ``expected_offline`` is given, only devices whose name contains one of
     those serials. FAULTED/UNAVAIL/REMOVED members, read/write/checksum
-    counters above ``accepted_errors`` (device substring -> {read, write,
-    cksum}) and data errors are always problems.
+    counters above the ``accepted_errors`` baseline (device substring ->
+    {read, write, cksum}; unlisted counters default to 0, so a baseline
+    is not a mute) and data errors are always problems.
     """
     pool = str(spec["pool"])
     per_mirror = int(spec.get("expected_offline_per_mirror", 0))

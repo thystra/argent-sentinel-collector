@@ -19,7 +19,22 @@
   "mode": "observe",
   "module": "zfs_replication",
   "notification_failure_threshold": 1,
-  "pool_health": [],
+  "pool_health": [
+    {
+      "accepted_errors": {
+        "scsi-35000c500cbb9bca7": {
+          "cksum": 6
+        }
+      },
+      "expected_offline": [
+        "ZRS21WJV",
+        "ZL2PPP73",
+        "ZL2BN385"
+      ],
+      "expected_offline_per_mirror": 1,
+      "pool": "NEST-ARCHIVE-ZFS"
+    }
+  ],
   "readonly_pending": [],
   "readonly_required": [],
   "scrub_pools": [],

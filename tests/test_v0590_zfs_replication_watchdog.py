@@ -219,10 +219,9 @@ class RunnerDeliveryTests(unittest.TestCase):
         (self.dir / "props.txt").write_text((FIX / props).read_text())
         (self.dir / "snaps.txt").write_text(render(snaps, now))
         (self.dir / "systemctl.txt").write_text(f"Result=success\nExecMainExitTimestamp=@{now - 600}\n")
-        scrub = time.strftime("%a %b %d %H:%M:%S %Y", time.localtime(now - 10 * 86400))
-        (self.dir / "zpool.txt").write_text(
-            f"  pool: NEST-ARCHIVE-ZFS\n  scan: scrub repaired 0B in 20:32:05 with 0 errors on {scrub}\n"
-        )
+        # Full expected-archive status so packaged pool_health (pinned
+        # serials, CKSUM baseline) does not disturb delivery tests.
+        (self.dir / "zpool.txt").write_text((FIX / "zpool-status-archive-expected.txt").read_text())
         return watchdog.run_watchdog(self.config, self.definition, force=True, notify=True)
 
     def mails(self):

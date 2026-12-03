@@ -398,7 +398,45 @@ class PoolHealthTests(unittest.TestCase):
         result = self.assess(text)
         self.assertTrue(any("unexpected OFFLINE member ata-ST16000NT001-3LV101_ZRS1ZD0C" in p for p in result["problems"]))
 
+
+    def test_packaged_pool_health_accepts_cksum_baseline_pins_serials_and_is_not_a_mute(self):
+        packaged = json.loads((ROOT / "config/watchdog.d/40-zfs_replication.json").read_text())
+        self.assertEqual(packaged["maintenance_marker_file"], "/var/lib/argentwolf/zfs-syncoid/maintenance.json")
+        self.assertEqual(packaged["maintenance_marker_max_hours"], 12)
+        self.assertEqual([p["pool"] for p in packaged["pool_health"]], ["NEST-ARCHIVE-ZFS"])
+        spec = packaged["pool_health"][0]
+        self.assertEqual(spec["expected_offline_per_mirror"], 1)
+        self.assertEqual(spec["expected_offline"], SERIALS)
+        self.assertEqual(spec["accepted_errors"], {"scsi-35000c500cbb9bca7": {"cksum": 6}})
+        # known CKSUM 6 on the live disk is at the baseline and does not alert
+        live = EXPECTED_STATUS.replace(
+            "scsi-35000c500cbb9bca7             ONLINE       0     0     0",
+            "scsi-35000c500cbb9bca7             ONLINE       0     0     6",
+        )
+        self.assertEqual(zr.assess_pool(live, spec)["problems"], [])
+        # a rise above the baseline still reports; READ and WRITE stay unaccepted
+        risen = live.replace("ONLINE       0     0     6", "ONLINE       0     0     7")
+        self.assertEqual(zr.assess_pool(risen, spec)["problems"],
+                         ["NEST-ARCHIVE-ZFS: scsi-35000c500cbb9bca7 has 7 CKSUM errors"])
+        for label, text in (
+            ("READ", live.replace("ONLINE       0     0     6", "ONLINE       1     0     6")),
+            ("WRITE", live.replace("ONLINE       0     0     6", "ONLINE       0     1     6")),
+        ):
+            problems = zr.assess_pool(text, spec)["problems"]
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn(f"1 {label} errors", problems[0])
+        # a different serial offline (slice rotation) still alerts
+        rotated = live.replace("ZRS21WJV   OFFLINE", "ZRS21WJV   ONLINE ").replace(
+            "ZRS1ZD0C   ONLINE ", "ZRS1ZD0C   OFFLINE")
+        problems = zr.assess_pool(rotated, spec)["problems"]
+        self.assertTrue(any("unexpected OFFLINE member ata-ST16000NT001-3LV101_ZRS1ZD0C" in p for p in problems), problems)
+        docs = (ROOT / "docs/watchdogs.md").read_text()
+        self.assertIn("CKSUM 6 only", docs)
+        self.assertIn("accepted_errors` is a known baseline, not a mute", docs)
+        self.assertIn("ZRS21WJV`, `ZL2PPP73` and `ZL2BN385`", docs)
+
     def test_new_checksum_errors_report_even_with_expected_offline(self):
+
         real = EXPECTED_STATUS.replace("scsi-35000c500cbb9bca7             ONLINE       0     0     0",
                                        "scsi-35000c500cbb9bca7             ONLINE       0     0     6")
         result = self.assess(real)
