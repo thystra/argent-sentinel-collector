@@ -24,6 +24,27 @@ Packages and `SHA256SUMS` are written to `dist/deb/`. The build uses
 `dpkg-deb` directly, normalizes ownership and timestamps, and can be made
 reproducible by setting `SOURCE_DATE_EPOCH`.
 
+## Publish a release
+
+On `fafnir`, start in a clean checkout of the verified, signed release tag.
+Use an empty output directory so every published package and the checksum
+file come from the same build. Record the tag's commit SHA with the release
+notes. For 0.5.8.1, build Debian revision `1`.
+
+```bash
+git verify-tag v0.5.8.1 &&
+  test "$(git rev-parse HEAD)" = "$(git rev-parse 'v0.5.8.1^{commit}')" &&
+  test -z "$(git status --porcelain)" &&
+  release_dir=$(mktemp -d) &&
+  (umask 022 && ./scripts/build-debs.sh --revision 1 --output-dir "$release_dir") &&
+  (cd "$release_dir" && sha256sum --strict --check SHA256SUMS) &&
+  printf 'Release packages in %s\n' "$release_dir"
+```
+
+Publish all four packages and `SHA256SUMS` from that directory together.
+If the final tag points at a different commit from a candidate build, use
+the tagged build and its hashes when staging or pinning the packages.
+
 ## Upgrade the combined central host
 
 Supply all four local package files to APT in one command so exact-version
@@ -58,6 +79,59 @@ argent-sentinel-agent.timer
 
 The timer may be enabled while `agent.json` has `enabled: false`; in that state
 the agent exits successfully without submitting data.
+
+## Roll out 0.5.8.1 on nidhoggur and hermod
+
+Stage the four published `.deb` files and the matching `SHA256SUMS` in a
+separate directory on each host. Apply the server upgrade first and verify
+the collector before upgrading the agent-only host. The infrastructure
+playbook's server role manages node enrollment on `nidhoggur`. Its agent
+package copy on `hermod` needs separate SHA-256 validation because
+`ansible.builtin.copy` expects SHA-1 in its `checksum` field. Use the verified
+local package transactions below for this release. Update the infrastructure
+pin with the hashes from the published build after upgrading and checking both
+hosts.
+
+On `nidhoggur`, run from the staged release directory. Supply all four
+packages together to keep the exact-version dependencies satisfied.
+
+```bash
+set -- ./argent-sentinel-common_0.5.8.1-1_all.deb \
+  ./argent-sentinel-agent_0.5.8.1-1_all.deb \
+  ./argent-sentinel-server_0.5.8.1-1_all.deb \
+  ./argent-sentinel_0.5.8.1-1_all.deb
+sha256sum --strict --check SHA256SUMS &&
+  sudo apt-get --no-remove install "$@" &&
+  dpkg-query -W argent-sentinel-common argent-sentinel-agent \
+    argent-sentinel-server argent-sentinel &&
+  systemctl is-active argent-sentinel-collector.timer &&
+  systemctl is-active argent-sentinel-report-batch.timer
+```
+
+Confirm the four package versions are `0.5.8.1-1`. Observe a scheduled
+collector cycle and the next scheduled report batch. Check the collector's
+configured log for a successful run, including any lock wait and acquisition.
+The report batch can send provider email when reporting is configured, so
+verify its scheduled run and logs instead of starting it just for the check.
+
+On `hermod`, run from the staged release directory and install the two agent
+packages together.
+
+```bash
+sha256sum --strict --check SHA256SUMS &&
+  sudo apt-get --no-remove install \
+    ./argent-sentinel-common_0.5.8.1-1_all.deb \
+    ./argent-sentinel-agent_0.5.8.1-1_all.deb &&
+  dpkg-query -W argent-sentinel-common argent-sentinel-agent &&
+  systemctl is-active argent-sentinel-agent.timer
+```
+
+Confirm both package versions are `0.5.8.1-1` and verify a successful agent
+submission on the next scheduled run. Keep the verified `0.5.8.0-1` packages
+available. To restore fail-fast locking on `nidhoggur`, set
+`lock_wait_seconds` to `0` in `/etc/argent-sentinel/collector.json`. For a
+package rollback, use the same host-specific package sets at `0.5.8.0-1` in
+one APT transaction per host.
 
 ## Agent-only hosts
 

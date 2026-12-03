@@ -57,7 +57,7 @@ except ModuleNotFoundError:
 
 LOG = logging.getLogger("argent-sentinel")
 UTC = dt.timezone.utc
-APP_VERSION = "0.5.8.0"
+APP_VERSION = "0.5.8.1"
 SCHEMA_VERSION = 9
 
 DEFAULTS: dict[str, Any] = {
