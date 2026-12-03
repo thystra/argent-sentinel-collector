@@ -1,0 +1,10 @@
+{"min": 128, "job": "NEST-ZFS", "event": "attempt"}
+{"min": 120, "job": "NEST-ZFS", "event": "success", "rc": 0}
+{"min": 103, "job": "HIWRITE", "event": "attempt"}
+{"min": 101, "job": "HIWRITE", "event": "success", "rc": 0}
+{"min": 68, "job": "NEST-ZFS", "event": "attempt"}
+{"min": 40, "job": "NEST-ZFS", "event": "success", "rc": 0}
+{"min": 43, "job": "HIWRITE", "event": "attempt"}
+{"min": 43, "job": "HIWRITE", "event": "skip", "rc": 0}
+{"min": 8, "job": "NEST-ZFS", "event": "attempt"}
+{"min": 6, "job": "NEST-ZFS", "event": "success", "rc": 0}

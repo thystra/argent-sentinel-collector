@@ -1,0 +1,21 @@
+{
+  "critical_hours_without_success": 6,
+  "display_name": "ZFS replication (Syncoid)",
+  "enabled": false,
+  "id": "zfs_replication",
+  "interval_seconds": 300,
+  "jobs": {},
+  "lag_critical_hours": 6,
+  "lag_warn_hours": 3,
+  "ledger_file": "/var/lib/argentwolf/zfs-syncoid/events.jsonl",
+  "maintenance_units": [],
+  "max_hours_between_attempts": 2,
+  "mode": "observe",
+  "module": "zfs_replication",
+  "notification_failure_threshold": 1,
+  "readonly_required": [],
+  "scrub_pools": [],
+  "skip_warn_consecutive": 3,
+  "timeout_seconds": 90,
+  "warn_hours_without_success": 3
+}

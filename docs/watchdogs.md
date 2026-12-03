@@ -146,6 +146,25 @@ Example explicitly pinned target:
 PHP-FPM warnings or critical results must persist for two consecutive checks
 before email is sent. No PHP restart is available in 0.5.5.1.
 
+### ZFS replication (Syncoid)
+
+Observe-only, packaged disabled (`40-zfs_replication.json`). It reads a
+per-run ledger (`ledger_file`, JSON lines `{"epoch", "job", "event":
+attempt|success|failure|skip, "rc"}`) written by the site's Syncoid cron
+wrapper, plus read-only `zfs list`, `zpool status` and `systemctl show`
+output. It never runs Syncoid, takes the replication lock or changes ZFS.
+
+- a single lock skip is recorded (summary note, `skip` counter);
+- warning: `skip_warn_consecutive` (3) skips in a row, a failed last run,
+  `warn_hours_without_success` (3) without success, no attempt within
+  `max_hours_between_attempts`, archive lag over `lag_warn_hours`,
+  read-only drift under `readonly_required`, failed or missing
+  maintenance (`maintenance_units`, `scrub_pools`);
+- critical (emergency recipients too): `critical_hours_without_success`
+  (6) without success, archive lag over `lag_critical_hours`, or any
+  mounted archive dataset;
+- the runner sends the recovery report when the state returns to healthy.
+
 ## Commands
 
 ```bash

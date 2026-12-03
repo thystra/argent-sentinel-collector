@@ -1,0 +1,6 @@
+NEST-ARCHIVE-ZFS/HIWRITE-251231@autosnap_hourly	{ago:100}
+NEST-ARCHIVE-ZFS/HIWRITE-251231/root@autosnap_hourly	{ago:100}
+NEST-ARCHIVE-ZFS/HIWRITE-251231/var@autosnap_hourly	{ago:100}
+NEST-ARCHIVE-ZFS/NESTBackup/nest@autosnap_hourly	{ago:40}
+NEST-ARCHIVE-ZFS/NESTBackup/earthsim@autosnap_old	{ago:900}
+NEST-ARCHIVE-ZFS/NESTBackup/earthsim@autosnap_hourly	{ago:40}
