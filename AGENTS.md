@@ -136,6 +136,13 @@ After implementation or deployment decisions, review and update:
   commented EOF marker when the format supports comments.
 
 ## Current reporting checkpoint
+- Version 0.5.8.1 (branch `release/0.5.8.1`) makes `process_lock()` wait up
+  to `lock_wait_seconds` (default 45, range 0–600, `0` = fail-fast) for the
+  shared collector lock, fixing intermittent ExecStartPre `migrate` failures
+  when `dashboard-snapshot` holds the lock. PR #9. Not deployed: needs Alan's
+  review, a merge of this release branch, a `v0.5.8.1` tag, and a separate
+  deploy OK. Rollback: `lock_wait_seconds: 0`, or reinstall `0.5.8.0-1`. The
+  recovered-SMS / zfs_replication work is not in this release.
 - Version 0.5.8.0 (branch `feature/cross-node-ban-sync`) adds cross-node ban
   sync: every agent, nidhoggur's included, reports CrowdSec/fail2ban (all
   jails) bans (`decisions` transport kind, `nodes.d` service `decisions`);

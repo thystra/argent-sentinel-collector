@@ -65,7 +65,7 @@ except ModuleNotFoundError:
     sys.modules.setdefault("ban_sync", ban_sync)
     _BAN_SYNC_SPEC.loader.exec_module(ban_sync)
 
-APP_VERSION = "0.5.8.0"
+APP_VERSION = "0.5.8.1"
 UTC = dt.timezone.utc
 LOG = logging.getLogger("argent-sentinel-agent")
 

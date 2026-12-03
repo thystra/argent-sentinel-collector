@@ -1198,9 +1198,9 @@ class ObservabilityTest(unittest.TestCase):
 
 class PackagingTest(unittest.TestCase):
     def test_version_and_packaged_files(self) -> None:
-        self.assertEqual("0.5.8.0", (ROOT / "VERSION").read_text().strip())
+        self.assertEqual("0.5.8.1", (ROOT / "VERSION").read_text().strip())
         for module in (agent, ban_sync, collector, server_api, dashboard_snapshot):
-            self.assertEqual("0.5.8.0", module.APP_VERSION)
+            self.assertEqual("0.5.8.1", module.APP_VERSION)
         builder = (ROOT / "packaging/build_debs.py").read_text()
         self.assertIn('("ban_sync.py", "ban_sync.py")', builder)
         self.assertIn('"test_v0580_ban_sync.py"', builder)

@@ -1,4 +1,4 @@
-## 0.5.8.0 (unreleased — cross-node ban sync)
+## 0.5.8.1 (unreleased — collector lock wait)
 
 ### Fix: collector lock contention (nidhoggur ExecStartPre migrate failures)
 
@@ -18,6 +18,11 @@
   non-zero exit (and `run` still reports `skipped`/`lock-busy`), so a stuck
   holder stays visible. No systemd sandbox, timer or unit change.
 - Investigation notes: `docs/collector-lock-contention.md`.
+- Rollback: set `lock_wait_seconds: 0` for the old fail-fast behaviour, or
+  reinstall `0.5.8.0-1`. This release does not include the in-progress
+  recovered-SMS / zfs_replication work.
+
+## 0.5.8.0 (unreleased — cross-node ban sync)
 
 Disabled by default; the agent apply step is dry-run by default. Design:
 `docs/cross-node-ban-sync.md`.
