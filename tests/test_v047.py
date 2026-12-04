@@ -34,18 +34,18 @@ def load_builder():
 
 class V047Test(unittest.TestCase):
     def test_release_versions_are_consistent(self) -> None:
-        self.assertEqual("0.5.8.2", (ROOT / "VERSION").read_text().strip())
+        self.assertEqual("0.5.8.3", (ROOT / "VERSION").read_text().strip())
         for relative in (
             "src/collector.py",
             "src/agent.py",
             "src/server_api.py",
         ):
             self.assertIn(
-                'APP_VERSION = "0.5.8.2"',
+                'APP_VERSION = "0.5.8.3"',
                 (ROOT / relative).read_text(),
             )
         builder = (ROOT / "packaging/build_debs.py").read_text()
-        self.assertIn('if upstream != "0.5.8.2":', builder)
+        self.assertIn('if upstream != "0.5.8.3":', builder)
         self.assertIn('"test_v047.py"', builder)
 
     def test_agent_emits_canonical_account_key(self) -> None:

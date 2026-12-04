@@ -395,8 +395,8 @@ class MailCentralTest(unittest.TestCase):
 
 class MailReleaseTest(unittest.TestCase):
     def test_release_version(self) -> None:
-        self.assertEqual("0.5.8.2", (ROOT / "VERSION").read_text().strip())
-        self.assertEqual("0.5.8.2", agent.APP_VERSION)
+        self.assertEqual("0.5.8.3", (ROOT / "VERSION").read_text().strip())
+        self.assertEqual("0.5.8.3", agent.APP_VERSION)
         self.assertIn('"test_v0560.py"', (ROOT / "packaging/build_debs.py").read_text())
 
 
