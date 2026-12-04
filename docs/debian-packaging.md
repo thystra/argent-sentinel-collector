@@ -80,6 +80,50 @@ argent-sentinel-agent.timer
 The timer may be enabled while `agent.json` has `enabled: false`; in that state
 the agent exits successfully without submitting data.
 
+## Configure timers
+
+Configure automatic runs in the `timers` object in each package's config.
+Every timer currently defaults to enabled. An omitted object or key uses
+that default. Each supplied value must be a JSON boolean.
+
+| File | Timer keys |
+| --- | --- |
+| `/etc/argent-sentinel/collector.json` | `collector`, `watchdog`, `dashboard-snapshot`, `report-batch`, `fail2ban-export`, `nginx-429-export`, `awstats`, `nginx-logrotate`, `review-digest` |
+| `/etc/argent-sentinel/agent.json` | `agent` |
+
+To keep the Nginx 429 exporter off, add this entry to the existing
+`/etc/argent-sentinel/collector.json` on the server before upgrading:
+
+```json
+{
+  "timers": {
+    "nginx-429-export": false
+  }
+}
+```
+
+Add an explicit `false` for any timer previously disabled through systemd
+that should stay off. `false` disables the timer at boot and stops its
+schedule immediately. An already-running oneshot can finish. `true`
+enables the timer and starts its schedule. The agent's top-level
+`enabled` setting still controls whether an agent run sends data.
+Local systemd masks take precedence and are reported by the timer command.
+Package configuration with no running systemd manager applies boot
+enablement for the next boot.
+
+On the Sentinel host whose config you edited, run:
+
+```bash
+sudo argent-sentinel-timers status
+sudo argent-sentinel-timers apply
+sudo argent-sentinel-timers status
+```
+
+`status` shows the desired value and its source alongside systemd's unit-file
+and active states. Use `--role server` or `--role agent` before the command
+to target one package on a combined host. `--timer nginx-429-export` limits
+an operation to that timer.
+
 ## Roll out 0.5.8.2 on nidhoggur and hermod
 
 Stage the four published `.deb` files and the matching `SHA256SUMS` in a
@@ -134,10 +178,11 @@ package rollback, use the same host-specific package sets at `0.5.8.1-1` in
 one APT transaction per host.
 
 The server package pauses the collector, dashboard-snapshot and report-batch
-timers while it configures and restores the ones that were active, even if
-configuration fails. Running oneshot jobs get a drain period before migration.
-If dpkg aborts an unpack, the incoming package's cleanup script restores
-the active timers and API service that its pre-install script stopped.
+timers while it configures. Running oneshot jobs get a drain period before
+migration. On failure, paused timers are restored only if they were active
+before the pause and are allowed by the timer config. If dpkg aborts an
+unpack, the incoming package's cleanup script also restores the API service
+if the pre-install script stopped it.
 If an install is interrupted, `dpkg --configure -a`
 restores the timers recorded in `/run/argent-sentinel-paused-timers`.
 

@@ -21,6 +21,7 @@ import glob
 import hashlib
 import hmac
 import http.client
+import importlib.util
 import ipaddress
 import json
 import logging
@@ -45,8 +46,6 @@ from typing import Any, Iterator, Mapping, Sequence
 try:
     import ban_sync
 except ModuleNotFoundError:
-    import importlib.util
-
     _BAN_SYNC_PATH = Path(__file__).with_name("ban_sync.py")
     _BAN_SYNC_SPEC = importlib.util.spec_from_file_location("ban_sync", _BAN_SYNC_PATH)
     if _BAN_SYNC_SPEC is None or _BAN_SYNC_SPEC.loader is None:
@@ -54,6 +53,17 @@ except ModuleNotFoundError:
     ban_sync = importlib.util.module_from_spec(_BAN_SYNC_SPEC)
     sys.modules.setdefault("ban_sync", ban_sync)
     _BAN_SYNC_SPEC.loader.exec_module(ban_sync)
+
+try:
+    import timer_policy
+except ModuleNotFoundError:
+    _TIMER_POLICY_SPEC = importlib.util.spec_from_file_location(
+        "timer_policy", Path(__file__).with_name("timer_policy.py")
+    )
+    if _TIMER_POLICY_SPEC is None or _TIMER_POLICY_SPEC.loader is None:
+        raise
+    timer_policy = importlib.util.module_from_spec(_TIMER_POLICY_SPEC)
+    _TIMER_POLICY_SPEC.loader.exec_module(timer_policy)
 
 LOG = logging.getLogger("argent-sentinel")
 UTC = dt.timezone.utc
@@ -523,6 +533,10 @@ def load_config(path: Path) -> dict[str, Any]:
 
 
 def validate_config(config: Mapping[str, Any]) -> None:
+    try:
+        timer_policy.overrides(config, "server")
+    except timer_policy.TimerPolicyError as exc:
+        raise CollectorError(str(exc)) from exc
     lock_wait_seconds(config)
     lock_retry_policy(config)
     policy = config["policy"]

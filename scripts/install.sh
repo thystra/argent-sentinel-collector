@@ -11,8 +11,8 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 getent group sentinel >/dev/null 2>&1 || groupadd --system sentinel
 
 install -d -o root -g root -m 0755 /usr/local/libexec/argent-sentinel
-install -m 0755 -o root -g root "$script_dir/src/collector.py" \
-  /usr/local/libexec/argent-sentinel/collector.py
+install -m 0755 -o root -g root "$script_dir/src/collector.py" "$script_dir/src/ban_sync.py" \
+  "$script_dir/src/timer_policy.py" /usr/local/libexec/argent-sentinel/
 
 install -d -o root -g root -m 0750 /etc/argent-sentinel
 if [[ ! -e /etc/argent-sentinel/collector.json ]]; then
@@ -49,7 +49,7 @@ systemctl daemon-reload
 systemd-analyze verify \
   /etc/systemd/system/argent-sentinel-collector.service \
   /etc/systemd/system/argent-sentinel-collector.timer
-systemctl enable --now argent-sentinel-collector.timer
+python3 /usr/local/libexec/argent-sentinel/timer_policy.py --role server --timer collector apply
 
 echo
 echo "Argent Sentinel collector installed in dry-run mode."

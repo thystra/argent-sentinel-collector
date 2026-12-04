@@ -239,6 +239,7 @@
     "window_seconds": 3600
   },
   "state_db": "/var/lib/argent-sentinel/collector/state.sqlite3",
+  "timers": {},
   "trusted_cidrs": [
     "127.0.0.0/8",
     "::1/128",

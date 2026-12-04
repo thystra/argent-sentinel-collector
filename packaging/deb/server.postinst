@@ -115,10 +115,9 @@ archive_legacy_unbound_watchdog() {
 # whole configure step so the migrate/protection-state-refresh below cannot
 # lose the lock to a scheduled run, and restore the ones that were active
 # afterwards, including when configuration fails (EXIT trap).
-PAUSED_FILE=/run/argent-sentinel-paused-timers
-PAUSE_TIMERS="argent-sentinel-collector.timer argent-sentinel-dashboard-snapshot.timer argent-sentinel-report-batch.timer"
+# Drain collector, dashboard-snapshot and report-batch work after pausing
+# their timers. The shared timer command owns the pause and restore list.
 PAUSE_DRAIN_SECONDS=120
-PAUSED_TIMERS=
 
 have_systemd() {
     [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1
@@ -132,38 +131,13 @@ service_in_flight() {
     esac
 }
 
-remember_paused_timer() {
-    # The preinst also records units that only need restoring on unpack abort.
-    case " $PAUSE_TIMERS " in
-        *" $1 "*) ;;
-        *) return 0 ;;
-    esac
-    case " $PAUSED_TIMERS " in
-        *" $1 "*) ;;
-        *) PAUSED_TIMERS="$PAUSED_TIMERS $1" ;;
-    esac
+timer_control() {
+    /usr/sbin/argent-sentinel-timers --role server "$@"
 }
 
 pause_sentinel_timers() {
     have_systemd || return 0
-    # Timers already stopped by the preinst of this upgrade were active before
-    # it; remember them so they are restored too.
-    if [ -f "$PAUSED_FILE" ]; then
-        while read -r unit; do
-            remember_paused_timer "$unit"
-        done < "$PAUSED_FILE"
-    fi
-    for unit in $PAUSE_TIMERS; do
-        if systemctl is-active --quiet "$unit"; then
-            remember_paused_timer "$unit"
-        fi
-    done
-    : > "$PAUSED_FILE"
-    for unit in $PAUSED_TIMERS; do
-        printf '%s\n' "$unit" >> "$PAUSED_FILE"
-    done
-    # shellcheck disable=SC2086
-    systemctl stop $PAUSE_TIMERS >/dev/null 2>&1 || true
+    timer_control _pause
     # Let an in-flight run finish and release the lock. The collector and the
     # dashboard snapshot are safe to stop after the drain window; a report
     # batch may be mid-send, so it is only waited for.
@@ -194,22 +168,7 @@ pause_sentinel_timers() {
 }
 
 resume_sentinel_timers() {
-    have_systemd || return 0
-    if [ -z "$PAUSED_TIMERS" ] && [ -f "$PAUSED_FILE" ]; then
-        while read -r unit; do
-            remember_paused_timer "$unit"
-        done < "$PAUSED_FILE"
-    fi
-    restore_failed=0
-    for unit in $PAUSED_TIMERS; do
-        if ! systemctl start "$unit" >/dev/null; then
-            restore_failed=1
-        fi
-    done
-    PAUSED_TIMERS=
-    if [ "$restore_failed" -eq 0 ]; then
-        rm -f "$PAUSED_FILE"
-    fi
+    timer_control _restore || true
 }
 # END timer-pause helpers
 
@@ -404,32 +363,17 @@ PY
         if [ -d /run/systemd/system ] &&
            command -v systemctl >/dev/null 2>&1; then
             systemctl daemon-reload || true
-            systemctl enable                 argent-sentinel-collector.timer                 argent-sentinel-report-batch.timer                 argent-sentinel-api.service                 argent-sentinel-nginx-logrotate.timer                 argent-sentinel-fail2ban-export.timer                 argent-sentinel-review-digest.timer                 argent-sentinel-nginx-429-export.timer                 argent-sentinel-dashboard-snapshot.timer                 argent-sentinel-awstats.timer                 argent-sentinel-watchdog.timer                 argent-sentinel-dashboard.service                 argent-sentinel-review-processor.path                 >/dev/null 2>&1 || true
+            systemctl enable argent-sentinel-api.service argent-sentinel-dashboard.service \
+                argent-sentinel-review-processor.path >/dev/null 2>&1 || true
             systemctl restart argent-sentinel-api.service                 >/dev/null 2>&1 ||
                 systemctl start argent-sentinel-api.service                     >/dev/null 2>&1 || true
-            systemctl restart argent-sentinel-collector.timer                 >/dev/null 2>&1 ||
-                systemctl start argent-sentinel-collector.timer                     >/dev/null 2>&1 || true
-            systemctl restart argent-sentinel-report-batch.timer                 >/dev/null 2>&1 ||
-                systemctl start argent-sentinel-report-batch.timer                     >/dev/null 2>&1 || true
-            systemctl restart argent-sentinel-nginx-logrotate.timer                 >/dev/null 2>&1 ||
-                systemctl start argent-sentinel-nginx-logrotate.timer                     >/dev/null 2>&1 || true
-            systemctl restart argent-sentinel-fail2ban-export.timer                 >/dev/null 2>&1 ||
-                systemctl start argent-sentinel-fail2ban-export.timer                     >/dev/null 2>&1 || true
-            systemctl restart argent-sentinel-review-digest.timer                 >/dev/null 2>&1 ||
-                systemctl start argent-sentinel-review-digest.timer                     >/dev/null 2>&1 || true
-            systemctl restart argent-sentinel-nginx-429-export.timer                 >/dev/null 2>&1 ||
-                systemctl start argent-sentinel-nginx-429-export.timer                     >/dev/null 2>&1 || true
-            systemctl restart argent-sentinel-dashboard-snapshot.timer                 >/dev/null 2>&1 ||
-                systemctl start argent-sentinel-dashboard-snapshot.timer                     >/dev/null 2>&1 || true
-            systemctl restart argent-sentinel-awstats.timer                 >/dev/null 2>&1 ||
-                systemctl start argent-sentinel-awstats.timer                     >/dev/null 2>&1 || true
-            systemctl restart argent-sentinel-watchdog.timer                 >/dev/null 2>&1 ||
-                systemctl start argent-sentinel-watchdog.timer                     >/dev/null 2>&1 || true
             systemctl restart argent-sentinel-dashboard.service                 >/dev/null 2>&1 ||
                 systemctl start argent-sentinel-dashboard.service                     >/dev/null 2>&1 || true
             systemctl restart argent-sentinel-review-processor.path                 >/dev/null 2>&1 ||
                 systemctl start argent-sentinel-review-processor.path                     >/dev/null 2>&1 || true
         fi
+        timer_control _finish
+        trap - EXIT
         ;;
     abort-upgrade|abort-remove|abort-deconfigure)
         # A failed upgrade may have left timers paused by the preinst.

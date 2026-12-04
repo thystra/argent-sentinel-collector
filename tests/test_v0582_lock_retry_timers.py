@@ -15,6 +15,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+from runpy import run_path
 import sqlite3
 import stat
 import subprocess
@@ -29,6 +30,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import collector  # noqa: E402
+import timer_policy  # noqa: E402
 from test_v0580_collector_lock_wait import LockHolder  # noqa: E402
 
 
@@ -390,6 +392,12 @@ case "$cmd" in
     [ -f "$FAKE_STATE/active.$1" ]
     exit $?
     ;;
+  is-enabled)
+    if [ -f "$FAKE_STATE/masked.$1" ]; then echo masked; exit 1; fi
+    if [ -f "$FAKE_STATE/enabled.$1" ]; then echo enabled; exit 0; fi
+    echo disabled
+    exit 1
+    ;;
   show)
     shift 3
     if [ -f "$FAKE_STATE/activating.$1" ]; then
@@ -410,12 +418,26 @@ case "$cmd" in
     if [ -n "$FAKE_START_FAILS" ]; then exit 1; fi
     for unit in "$@"; do : > "$FAKE_STATE/active.$unit"; done
     ;;
+  enable|disable)
+    mode=$1
+    shift
+    for unit in "$@"; do
+      if [ "$cmd" = enable ]; then
+        touch "$FAKE_STATE/enabled.$unit"
+        if [ "$mode" = "--now" ]; then touch "$FAKE_STATE/active.$unit"; fi
+      else
+        rm -f "$FAKE_STATE/enabled.$unit"
+        if [ "$mode" = "--now" ]; then rm -f "$FAKE_STATE/active.$unit"; fi
+      fi
+    done
+    ;;
 esac
 exit 0
 """
 
 
 class MaintainerScriptTests(unittest.TestCase):
+    render_hook = staticmethod(run_path(str(ROOT / "packaging/build_debs.py"))["render_maintainer_script"])
     TIMERS = (
         "argent-sentinel-collector.timer",
         "argent-sentinel-dashboard-snapshot.timer",
@@ -434,7 +456,21 @@ class MaintainerScriptTests(unittest.TestCase):
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
         self.runtime = self.root / "run-systemd"
         self.runtime.mkdir()
+        self.units = self.root / "units"
+        self.units.mkdir()
+        for path in (ROOT / "packaging/systemd").glob("*.timer"):
+            (self.units / path.name).touch()
+        for service in ("api", "watchdog", "agent"):
+            (self.units / f"argent-sentinel-{service}.service").touch()
         self.paused = self.root / "paused-timers"
+        self.agent_paused = self.root / "agent-paused-timers"
+        self.config_dir = self.root / "config"
+        self.config_dir.mkdir()
+        self.policy = self.root / "timer_policy.py"
+        self.policy.write_text(self.redirect_runtime((ROOT / "src/timer_policy.py").read_text()))
+        wrapper = self.bin / "argent-sentinel-timers"
+        wrapper.write_text(self.redirect_runtime((ROOT / "packaging/bin/argent-sentinel-timers").read_text()))
+        wrapper.chmod(0o755)
         postinst = (ROOT / "packaging/deb/server.postinst").read_text()
         begin = postinst.index("# BEGIN timer-pause helpers")
         end = postinst.index("# END timer-pause helpers")
@@ -443,9 +479,23 @@ class MaintainerScriptTests(unittest.TestCase):
         self.block = block
 
     def redirect_runtime(self, script: str) -> str:
-        return script.replace("/run/argent-sentinel-paused-timers", str(self.paused)).replace(
-            "/run/systemd/system", str(self.runtime)
-        )
+        paths = {
+            "/run/argent-sentinel-paused-timers": self.paused,
+            "/run/argent-sentinel-agent-paused-timers": self.agent_paused,
+            "/run/systemd/system": self.runtime,
+            "/etc/argent-sentinel": self.config_dir,
+            "/usr/lib/systemd/system": self.units,
+            "/lib/systemd/system": self.units,
+            "/etc/systemd/system": self.units,
+            "/usr/lib/argent-sentinel/timer_policy.py": self.policy,
+            "/usr/sbin/argent-sentinel-timers": self.bin / "argent-sentinel-timers",
+        }
+        for original, alternate in paths.items():
+            script = script.replace(original, str(alternate))
+        return script
+
+    def package_hook(self, name: str) -> str:
+        return self.redirect_runtime(self.render_hook(ROOT / "packaging/deb" / name, "0.5.8.2-2"))
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -456,6 +506,13 @@ class MaintainerScriptTests(unittest.TestCase):
 
     def is_active(self, unit: str) -> bool:
         return (self.state / f"active.{unit}").exists()
+
+    def is_enabled(self, unit: str) -> bool:
+        return (self.state / f"enabled.{unit}").exists()
+
+    def configure(self, role: str, timers: object) -> None:
+        filename = timer_policy.CONFIGS[role].name
+        (self.config_dir / filename).write_text(json.dumps({"timers": timers}))
 
     def run_script(self, body: str, **env: str) -> subprocess.CompletedProcess:
         script = "set -e\n" + self.block + "\ntrap resume_sentinel_timers EXIT\n" + body
@@ -570,19 +627,19 @@ class MaintainerScriptTests(unittest.TestCase):
             postinst.index('/usr/bin/argent-sentinel --config "$CONFIG" migrate'),
         )
         self.assertIn("abort-upgrade|abort-remove|abort-deconfigure", postinst)
-        for unit in self.TIMERS:
-            self.assertIn(unit, postinst)
+        self.assertIn("timer_control _pause", postinst)
+        self.assertIn("timer_control _finish", postinst)
 
     def test_unpack_abort_restores_preinst_units_after_an_interrupted_retry(self) -> None:
-        preinst = self.redirect_runtime((ROOT / "packaging/deb/server.preinst").read_text())
-        postrm = self.redirect_runtime((ROOT / "packaging/deb/server.postrm").read_text())
+        preinst = self.package_hook("server.preinst")
+        postrm = self.package_hook("server.postrm")
         active = (*self.TIMERS[:2], "argent-sentinel-api.service", "argent-sentinel-watchdog.timer")
         self.activate(*active)
         for _ in range(2):
             result = self.run_shell(preinst, "upgrade")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(all(not self.is_active(unit) for unit in active))
-        self.assertEqual(self.paused.read_text().splitlines(), list(active))
+        self.assertEqual(self.paused.read_text().splitlines(), sorted(active))
         with self.paused.open("a") as handle:
             handle.write("argent-sentinel-other.timer\n")
         result = self.run_shell(postrm, "abort-upgrade")
@@ -592,11 +649,130 @@ class MaintainerScriptTests(unittest.TestCase):
         self.assertFalse(self.is_active("argent-sentinel-other.timer"))
         self.assertFalse(self.paused.exists())
 
+    def test_registry_includes_all_packaged_timers(self) -> None:
+        self.assertEqual(
+            {timer_policy.timer_unit(key) for defaults in timer_policy.DEFAULTS.values() for key in defaults},
+            {unit.name for unit in self.units.glob("*.timer")},
+        )
+
+    def test_fresh_install_enables_defaults_from_both_packages(self) -> None:
+        self.configure("server", {})
+        result = self.run_shell("argent-sentinel-timers --role agent _finish && argent-sentinel-timers --role server _finish")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for unit in self.units.glob("*.timer"):
+            self.assertTrue(self.is_enabled(unit.name), unit.name)
+            self.assertTrue(self.is_active(unit.name), unit.name)
+
+    def test_upgrade_keeps_429_and_a_calendar_timer_disabled(self) -> None:
+        disabled = ["nginx-429-export", "report-batch"]
+        self.configure("server", dict.fromkeys(disabled, False))
+        for key in disabled:
+            unit = timer_policy.timer_unit(key)
+            (self.state / f"enabled.{unit}").touch()
+            self.activate(unit)
+        self.activate(self.TIMERS[0])
+        prepared = self.run_shell(self.package_hook("server.preinst"), "upgrade", "0.5.8.2-1")
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        self.assertEqual(self.paused.read_text().splitlines(), [self.TIMERS[0]])
+        for key in disabled:
+            unit = timer_policy.timer_unit(key)
+            self.assertFalse(self.is_enabled(unit), unit)
+            self.assertFalse(self.is_active(unit), unit)
+        configured = self.run_script("pause_sentinel_timers\ntimer_control _finish\ntrap - EXIT\n")
+        self.assertEqual(configured.returncode, 0, configured.stderr)
+        for key in disabled:
+            self.assertFalse(self.is_enabled(timer_policy.timer_unit(key)))
+            self.assertFalse(self.is_active(timer_policy.timer_unit(key)))
+        self.assertTrue(self.is_active(self.TIMERS[0]))
+        self.assertFalse(self.paused.exists())
+
+    def test_abort_filters_old_restore_list_and_respects_a_new_false(self) -> None:
+        self.activate(*self.TIMERS)
+        aborted = self.run_shell(self.package_hook("server.preinst"), "upgrade", "0.5.8.2-1")
+        self.assertEqual(aborted.returncode, 0, aborted.stderr)
+        self.configure("server", {"report-batch": False, "nginx-429-export": False})
+        with self.paused.open("a") as handle:
+            handle.write("argent-sentinel-nginx-429-export.timer\n")
+        aborted = self.run_shell(self.package_hook("server.postrm"), "abort-upgrade")
+        self.assertEqual(aborted.returncode, 0, aborted.stderr)
+        self.assertTrue(self.is_active(self.TIMERS[0]))
+        self.assertFalse(self.is_active(self.TIMERS[2]))
+        self.assertFalse(self.is_active("argent-sentinel-nginx-429-export.timer"))
+        self.assertFalse(self.paused.exists())
+
+    def test_agent_only_host_keeps_a_configured_off_timer_down(self) -> None:
+        for unit in self.units.glob("*.timer"):
+            if unit.name != "argent-sentinel-agent.timer":
+                unit.unlink()
+        self.configure("agent", {"agent": False})
+        unit = "argent-sentinel-agent.timer"
+        self.activate(unit, "argent-sentinel-agent.service")
+        (self.state / f"enabled.{unit}").touch()
+        prepared = self.run_shell(self.package_hook("agent.preinst"), "upgrade")
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        aborted = self.run_shell(self.package_hook("agent.postrm"), "abort-upgrade")
+        self.assertEqual(aborted.returncode, 0, aborted.stderr)
+        finished = self.run_shell("argent-sentinel-timers --role agent _finish")
+        self.assertEqual(finished.returncode, 0, finished.stderr)
+        status = self.run_shell("argent-sentinel-timers status")
+        self.assertEqual(status.returncode, 0, status.stderr)
+        self.assertEqual(json.loads(status.stdout), {"agent": {
+            "unit": unit, "desired_enabled": False, "source": "config",
+            "unit_file_state": "disabled", "active_state": "inactive",
+        }})
+        self.assertFalse(self.is_active(unit))
+        self.assertFalse(self.is_enabled(unit))
+        self.assertFalse(self.agent_paused.exists())
+
+    def test_applies_boot_state_without_a_running_systemd_manager(self) -> None:
+        self.runtime.rmdir()
+        self.configure("server", {"nginx-429-export": False})
+        result = self.run_shell("argent-sentinel-timers --role server _finish")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.is_enabled(self.TIMERS[0]))
+        self.assertFalse(self.is_active(self.TIMERS[0]))
+        self.assertFalse(self.is_enabled("argent-sentinel-nginx-429-export.timer"))
+
+    def test_invalid_configuration_rejects_apply_before_touching_any_units(self) -> None:
+        for value in (None, {"nginx-429-export": "false"}, {"nginx-429-exprot": False}, {"agent": False}):
+            with self.subTest(value=value):
+                self.configure("server", value)
+                result = self.run_shell("argent-sentinel-timers apply")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("timers", result.stderr)
+        self.assertFalse((self.state / "calls.log").exists())
+
+    def test_both_validate_config_commands_validate_timer_settings(self) -> None:
+        for program, filename in (("agent", "agent"), ("collector", "collector")):
+            with self.subTest(program=program):
+                example = json.loads((ROOT / "config" / f"{filename}.json.example").read_text())
+                example["timers"] = {"typo": False}
+                path = self.config_dir / f"{filename}.json"
+                path.write_text(json.dumps(example))
+                result = subprocess.run(
+                    [sys.executable, str(ROOT / "src" / f"{program}.py"), "--config", str(path), "validate-config"],
+                    text=True, capture_output=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("timers.typo", result.stderr)
+
+    def test_manual_apply_respects_mask_and_does_not_bypass_upgrade_pause(self) -> None:
+        unit = self.TIMERS[0]
+        (self.state / f"masked.{unit}").touch()
+        result = self.run_shell("argent-sentinel-timers --timer collector apply")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("masked", result.stderr)
+        self.assertFalse(self.is_active(unit))
+        self.assertFalse(self.is_enabled(unit))
+        self.paused.touch()
+        result = self.run_shell("argent-sentinel-timers --timer collector apply")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("paused for package configuration", result.stderr)
+
     def test_scripts_are_valid_posix_sh(self) -> None:
-        for name in ("server.postinst", "server.preinst", "server.postrm"):
-            result = subprocess.run(
-                ["sh", "-n", str(ROOT / "packaging/deb" / name)], capture_output=True, text=True
-            )
+        for name in ("server.postinst", "server.preinst", "server.postrm",
+                     "agent.postinst", "agent.preinst", "agent.postrm"):
+            result = subprocess.run(["sh", "-n"], input=self.package_hook(name), capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
 
 

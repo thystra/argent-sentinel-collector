@@ -52,6 +52,10 @@ Validate redirected test mode before production delivery.
 
 Package examples are installed under `/usr/share/argent-sentinel/`.
 
+Set per-timer enablement in the `timers` object in `collector.json` or
+`agent.json`. See the [timer configuration guide](docs/debian-packaging.md#configure-timers)
+for the supported keys and the commands to inspect or apply the settings.
+
 ### Collector input paths
 
 `collector.json` must include both local and API-delivered event batches:

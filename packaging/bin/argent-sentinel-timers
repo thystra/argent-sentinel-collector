@@ -1,0 +1,5 @@
+#!/bin/sh
+# Source: packaging/bin/argent-sentinel-timers
+set -eu
+exec python3 /usr/lib/argent-sentinel/timer_policy.py "$@"
+# EOF: packaging/bin/argent-sentinel-timers

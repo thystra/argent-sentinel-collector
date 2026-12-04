@@ -1,21 +1,15 @@
 #!/bin/sh
 set -e
-PAUSED_FILE=/run/argent-sentinel-paused-timers
+
 case "$1" in
-  install|upgrade)
-    if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-      # Keep any units recorded by an interrupted attempt. The new postrm
-      # also reads this list if dpkg aborts before reaching the new postinst.
-      touch "$PAUSED_FILE"
-      for unit in argent-sentinel-collector.timer argent-sentinel-dashboard-snapshot.timer argent-sentinel-report-batch.timer argent-sentinel-api.service argent-sentinel-watchdog.timer; do
-        if systemctl is-active --quiet "$unit" &&
-           ! grep -Fxq "$unit" "$PAUSED_FILE"; then
-          printf '%s\n' "$unit" >> "$PAUSED_FILE"
+    install|upgrade)
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1 &&
+           command -v python3 >/dev/null 2>&1; then
+            # On upgrade, use the incoming policy even before files are unpacked.
+            python3 - --role server _preinst <<'ARGENT_SENTINEL_TIMER_POLICY'
+@TIMER_POLICY@
+ARGENT_SENTINEL_TIMER_POLICY
         fi
-      done
-      systemctl stop argent-sentinel-dashboard-snapshot.timer argent-sentinel-report-batch.timer >/dev/null 2>&1 || true
-      systemctl stop argent-sentinel-api.service argent-sentinel-collector.timer argent-sentinel-watchdog.timer argent-sentinel-watchdog.service >/dev/null 2>&1 || true
-    fi
-    ;;
+        ;;
 esac
 exit 0
