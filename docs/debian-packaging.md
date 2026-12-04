@@ -135,7 +135,10 @@ one APT transaction per host.
 
 The server package pauses the collector, dashboard-snapshot and report-batch
 timers while it configures and restores the ones that were active, even if
-configuration fails. If an install is interrupted, `dpkg --configure -a`
+configuration fails. Running oneshot jobs get a drain period before migration.
+If dpkg aborts an unpack, the incoming package's cleanup script restores
+the active timers and API service that its pre-install script stopped.
+If an install is interrupted, `dpkg --configure -a`
 restores the timers recorded in `/run/argent-sentinel-paused-timers`.
 
 ## Agent-only hosts

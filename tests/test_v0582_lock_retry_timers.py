@@ -390,10 +390,20 @@ case "$cmd" in
     [ -f "$FAKE_STATE/active.$1" ]
     exit $?
     ;;
+  show)
+    shift 3
+    if [ -f "$FAKE_STATE/activating.$1" ]; then
+      echo activating
+    elif [ -f "$FAKE_STATE/active.$1" ]; then
+      echo active
+    else
+      echo inactive
+    fi
+    ;;
   stop)
     for unit in "$@"; do
       case " $FAKE_STUCK " in *" $unit "*) continue;; esac
-      rm -f "$FAKE_STATE/active.$unit"
+      rm -f "$FAKE_STATE/active.$unit" "$FAKE_STATE/activating.$unit"
     done
     ;;
   start)
@@ -428,11 +438,14 @@ class MaintainerScriptTests(unittest.TestCase):
         postinst = (ROOT / "packaging/deb/server.postinst").read_text()
         begin = postinst.index("# BEGIN timer-pause helpers")
         end = postinst.index("# END timer-pause helpers")
-        block = postinst[begin:end]
-        block = block.replace("/run/argent-sentinel-paused-timers", str(self.paused))
-        block = block.replace("/run/systemd/system", str(self.runtime))
+        block = self.redirect_runtime(postinst[begin:end])
         block = block.replace("PAUSE_DRAIN_SECONDS=120", "PAUSE_DRAIN_SECONDS=2")
         self.block = block
+
+    def redirect_runtime(self, script: str) -> str:
+        return script.replace("/run/argent-sentinel-paused-timers", str(self.paused)).replace(
+            "/run/systemd/system", str(self.runtime)
+        )
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -446,11 +459,14 @@ class MaintainerScriptTests(unittest.TestCase):
 
     def run_script(self, body: str, **env: str) -> subprocess.CompletedProcess:
         script = "set -e\n" + self.block + "\ntrap resume_sentinel_timers EXIT\n" + body
+        return self.run_shell(script, **env)
+
+    def run_shell(self, script: str, *args: str, **env: str) -> subprocess.CompletedProcess:
         environment = dict(os.environ)
         environment.update(PATH=f"{self.bin}:{environment['PATH']}", FAKE_STATE=str(self.state))
         environment.update(env)
         return subprocess.run(
-            ["sh", "-c", script], env=environment, capture_output=True, text=True, timeout=60
+            ["sh", "-c", script, "sh", *args], env=environment, capture_output=True, text=True, timeout=60
         )
 
     def test_pauses_during_configure_and_restores_only_active_timers(self) -> None:
@@ -503,20 +519,23 @@ class MaintainerScriptTests(unittest.TestCase):
 
     def test_waits_for_running_services_then_stops_collector_and_snapshot(self) -> None:
         self.activate(self.TIMERS[0])
-        self.activate("argent-sentinel-collector.service", "argent-sentinel-dashboard-snapshot.service")
+        collector = self.state / "activating.argent-sentinel-collector.service"
+        collector.touch()
+        self.activate("argent-sentinel-dashboard-snapshot.service")
         started = time.monotonic()
         result = self.run_script("pause_sentinel_timers\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertGreaterEqual(time.monotonic() - started, 1.5)
-        self.assertFalse(self.is_active("argent-sentinel-collector.service"))
+        self.assertFalse(collector.exists())
         self.assertFalse(self.is_active("argent-sentinel-dashboard-snapshot.service"))
         self.assertIn("still active", result.stdout)
 
     def test_report_batch_in_flight_is_never_stopped(self) -> None:
-        self.activate("argent-sentinel-report-batch.service")
+        report = self.state / "activating.argent-sentinel-report-batch.service"
+        report.touch()
         result = self.run_script("pause_sentinel_timers\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(self.is_active("argent-sentinel-report-batch.service"))
+        self.assertTrue(report.exists())
         self.assertIn("report-batch.service is still running", result.stderr)
         calls = (self.state / "calls.log").read_text()
         self.assertNotIn("stop argent-sentinel-report-batch.service", calls)
@@ -525,6 +544,11 @@ class MaintainerScriptTests(unittest.TestCase):
         self.activate(self.TIMERS[0])
         result = self.run_script("pause_sentinel_timers\nfalse\n", FAKE_START_FAILS="1")
         self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.paused.read_text(), self.TIMERS[0] + "\n")
+        result = self.run_script("resume_sentinel_timers\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.is_active(self.TIMERS[0]))
+        self.assertFalse(self.paused.exists())
 
     def test_no_systemd_is_a_no_op(self) -> None:
         self.runtime.rmdir()
@@ -549,15 +573,27 @@ class MaintainerScriptTests(unittest.TestCase):
         for unit in self.TIMERS:
             self.assertIn(unit, postinst)
 
-    def test_preinst_records_and_stops_all_three_timers(self) -> None:
-        preinst = (ROOT / "packaging/deb/server.preinst").read_text()
-        for unit in self.TIMERS:
-            self.assertIn(unit, preinst)
-        self.assertIn("/run/argent-sentinel-paused-timers", preinst)
-        self.assertIn("systemctl stop argent-sentinel-dashboard-snapshot.timer argent-sentinel-report-batch.timer", preinst)
+    def test_unpack_abort_restores_preinst_units_after_an_interrupted_retry(self) -> None:
+        preinst = self.redirect_runtime((ROOT / "packaging/deb/server.preinst").read_text())
+        postrm = self.redirect_runtime((ROOT / "packaging/deb/server.postrm").read_text())
+        active = (*self.TIMERS[:2], "argent-sentinel-api.service", "argent-sentinel-watchdog.timer")
+        self.activate(*active)
+        for _ in range(2):
+            result = self.run_shell(preinst, "upgrade")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(all(not self.is_active(unit) for unit in active))
+        self.assertEqual(self.paused.read_text().splitlines(), list(active))
+        with self.paused.open("a") as handle:
+            handle.write("argent-sentinel-other.timer\n")
+        result = self.run_shell(postrm, "abort-upgrade")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(all(self.is_active(unit) for unit in active))
+        self.assertFalse(self.is_active(self.TIMERS[2]))
+        self.assertFalse(self.is_active("argent-sentinel-other.timer"))
+        self.assertFalse(self.paused.exists())
 
     def test_scripts_are_valid_posix_sh(self) -> None:
-        for name in ("server.postinst", "server.preinst"):
+        for name in ("server.postinst", "server.preinst", "server.postrm"):
             result = subprocess.run(
                 ["sh", "-n", str(ROOT / "packaging/deb" / name)], capture_output=True, text=True
             )

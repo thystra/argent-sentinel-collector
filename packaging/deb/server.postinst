@@ -124,7 +124,20 @@ have_systemd() {
     [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1
 }
 
+service_in_flight() {
+    # A Type=oneshot service stays activating while ExecStart runs.
+    case "$(systemctl show -p ActiveState --value "$1" 2>/dev/null)" in
+        activating|active|reloading|deactivating) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 remember_paused_timer() {
+    # The preinst also records units that only need restoring on unpack abort.
+    case " $PAUSE_TIMERS " in
+        *" $1 "*) ;;
+        *) return 0 ;;
+    esac
     case " $PAUSED_TIMERS " in
         *" $1 "*) ;;
         *) PAUSED_TIMERS="$PAUSED_TIMERS $1" ;;
@@ -137,9 +150,7 @@ pause_sentinel_timers() {
     # it; remember them so they are restored too.
     if [ -f "$PAUSED_FILE" ]; then
         while read -r unit; do
-            case "$unit" in
-                argent-sentinel-*.timer) remember_paused_timer "$unit" ;;
-            esac
+            remember_paused_timer "$unit"
         done < "$PAUSED_FILE"
     fi
     for unit in $PAUSE_TIMERS; do
@@ -162,7 +173,7 @@ pause_sentinel_timers() {
         for unit in argent-sentinel-collector.service \
                     argent-sentinel-dashboard-snapshot.service \
                     argent-sentinel-report-batch.service; do
-            if systemctl is-active --quiet "$unit"; then
+            if service_in_flight "$unit"; then
                 BUSY=1
             fi
         done
@@ -172,12 +183,12 @@ pause_sentinel_timers() {
     done
     for unit in argent-sentinel-collector.service \
                 argent-sentinel-dashboard-snapshot.service; do
-        if systemctl is-active --quiet "$unit"; then
+        if service_in_flight "$unit"; then
             echo "$unit still active after ${PAUSE_DRAIN_SECONDS} seconds; stopping it for package configuration."
             systemctl stop "$unit" >/dev/null 2>&1 || true
         fi
     done
-    if systemctl is-active --quiet argent-sentinel-report-batch.service; then
+    if service_in_flight argent-sentinel-report-batch.service; then
         echo "WARNING: argent-sentinel-report-batch.service is still running; configuration will wait for the collector lock." >&2
     fi
 }
@@ -186,16 +197,19 @@ resume_sentinel_timers() {
     have_systemd || return 0
     if [ -z "$PAUSED_TIMERS" ] && [ -f "$PAUSED_FILE" ]; then
         while read -r unit; do
-            case "$unit" in
-                argent-sentinel-*.timer) remember_paused_timer "$unit" ;;
-            esac
+            remember_paused_timer "$unit"
         done < "$PAUSED_FILE"
     fi
+    restore_failed=0
     for unit in $PAUSED_TIMERS; do
-        systemctl start "$unit" >/dev/null 2>&1 || true
+        if ! systemctl start "$unit" >/dev/null; then
+            restore_failed=1
+        fi
     done
     PAUSED_TIMERS=
-    rm -f "$PAUSED_FILE"
+    if [ "$restore_failed" -eq 0 ]; then
+        rm -f "$PAUSED_FILE"
+    fi
 }
 # END timer-pause helpers
 
