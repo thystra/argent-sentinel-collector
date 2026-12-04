@@ -130,6 +130,7 @@ def job_summary(events: list[Mapping[str, Any]], job: str, now: int) -> dict[str
         "last_outcome": outcomes[-1]["event"] if outcomes else None,
         "last_rc": outcomes[-1].get("rc") if outcomes else None,
         "last_real_outcome": real[-1]["event"] if real else None,
+        "last_real_rc": real[-1].get("rc") if real else None,
         "last_success_epoch": last_success,
         "last_attempt_epoch": max(attempts) if attempts else None,
         "hours_without_success": None if reference is None else round((now - reference) / HOUR, 2),
@@ -492,8 +493,8 @@ def evaluate(
             emit(warnings, f"{job}: {summary['consecutive_skips']} consecutive lock skips", muted)
         elif summary["consecutive_skips"]:
             notes.append(f"{job}: lock skip recorded ({summary['consecutive_skips']} in a row)")
-        if summary["last_outcome"] == "failure":
-            warnings.append(f"{job}: last run failed (rc={summary['last_rc']})")
+        if summary["last_real_outcome"] == "failure":
+            warnings.append(f"{job}: last run failed (rc={summary['last_real_rc']})")
         last_attempt = summary["last_attempt_epoch"]
         if last_attempt is None or now - last_attempt > attempt_gap * HOUR:
             warnings.append(f"{job}: no attempt in the last {attempt_gap:g} h (schedule missing?)")

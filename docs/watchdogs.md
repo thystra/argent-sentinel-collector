@@ -163,13 +163,15 @@ replication lock or changes ZFS. `jobs` maps each job to its `source` and `targe
   `max_hours_between_attempts`, archive lag over `lag_warn_hours`,
   read-only drift under `readonly_required`, failed or missing
   maintenance (`maintenance_units`, `scrub_pools`), pool problems
-  (`pool_health`);
+  (`pool_health`). A failed run stays visible through lock skips until a
+  replication run succeeds;
 - critical (emergency recipients too): `critical_hours_without_success`
   (6) without success, archive lag over `lag_critical_hours`, or any
   mounted archive dataset;
 - the runner sends the recovery report when the state returns to healthy,
   and (all modules) a one-time `WATCHDOG RECOVERED` message to the emergency
-  recipients that were paged, when the module is healthy again.
+  recipients that were paged, when the module is healthy again. If delivery
+  fails, the next healthy check retries only the recipients still waiting.
 
 **Lag by GUID.** Per archive dataset the lag is the age of the newest source
 snapshot that also exists on the archive (same GUID, from `zfs list -t
