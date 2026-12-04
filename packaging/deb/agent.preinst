@@ -1,8 +1,15 @@
 #!/bin/sh
 set -e
-case "$1" in install|upgrade)
-  if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-    systemctl stop argent-sentinel-agent.timer argent-sentinel-agent.service >/dev/null 2>&1 || true
-  fi
-;; esac
+
+case "$1" in
+    install|upgrade)
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1 &&
+           command -v python3 >/dev/null 2>&1; then
+            # On upgrade, use the incoming policy even before files are unpacked.
+            python3 - --role agent _preinst <<'ARGENT_SENTINEL_TIMER_POLICY'
+@TIMER_POLICY@
+ARGENT_SENTINEL_TIMER_POLICY
+        fi
+        ;;
+esac
 exit 0

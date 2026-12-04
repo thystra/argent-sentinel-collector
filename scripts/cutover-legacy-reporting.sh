@@ -61,7 +61,7 @@ if [[ $mode == production ]]; then
     fi
   done < <(find /etc/cron.d -maxdepth 1 -type f -print0 2>/dev/null)
 fi
-systemctl restart argent-sentinel-collector.timer
+/usr/sbin/argent-sentinel-timers --role server --timer collector apply
 systemctl start argent-sentinel-collector.service
 cat <<OUT
 Argent Sentinel reporting cutover complete.

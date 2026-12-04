@@ -116,6 +116,7 @@ def make_common(root: Path, version: str) -> dict[str, str]:
         ("awstats_manager.py", "awstats_manager.py"),
         ("watchdog.py", "watchdog.py"),
         ("watchdog_runtime.py", "watchdog_runtime.py"),
+        ("timer_policy.py", "timer_policy.py"),
     ):
         install_file(ROOT / "src" / source, root / "usr/lib/argent-sentinel" / target, 0o755)
     for module in sorted((ROOT / "src" / "watchdogs").glob("*.py")):
@@ -148,6 +149,7 @@ def make_common(root: Path, version: str) -> dict[str, str]:
         ("argent-sentinel-review-processor", "usr/sbin/argent-sentinel-review-processor"),
         ("argent-sentinel-awstats", "usr/sbin/argent-sentinel-awstats"),
         ("argent-sentinel-watchdog", "usr/sbin/argent-sentinel-watchdog"),
+        ("argent-sentinel-timers", "usr/sbin/argent-sentinel-timers"),
         (
             "argent-sentinel-config-migrate",
             "usr/sbin/argent-sentinel-config-migrate",
@@ -297,6 +299,14 @@ def source_date_epoch() -> int:
     return int((ROOT / "VERSION").stat().st_mtime)
 
 
+def render_maintainer_script(source: Path, version: str) -> str:
+    content = source.read_text(encoding="utf-8").replace("@PACKAGE_VERSION@", version)
+    if "@TIMER_POLICY@" in content:
+        policy = (ROOT / "src/timer_policy.py").read_text(encoding="utf-8")
+        content = content.replace("@TIMER_POLICY@", policy.rstrip("\n"))
+    return content
+
+
 def build_package(package: str, full_version: str, output_dir: Path, work_dir: Path, epoch: int) -> Path:
     root = work_dir / package
     root.mkdir(parents=True)
@@ -304,10 +314,9 @@ def build_package(package: str, full_version: str, output_dir: Path, work_dir: P
     debian = root / "DEBIAN"
     debian.mkdir(mode=0o755)
     for name, source in MAINTAINER_SCRIPTS.get(package, {}).items():
-        content = source.read_text(encoding="utf-8").replace("@PACKAGE_VERSION@", full_version)
         write_file(
             debian / name,
-            content,
+            render_maintainer_script(source, full_version),
             0o644 if name == "templates" else 0o755,
         )
     write_file(debian / "md5sums", md5sums(root))

@@ -136,11 +136,8 @@ class V046Test(unittest.TestCase):
             "argent-sentinel-nginx-logrotate.timer",
             postinst,
         )
-        self.assertIn(
-            "systemctl restart "
-            "argent-sentinel-nginx-logrotate.timer",
-            postinst,
-        )
+        self.assertIn("timer_control _finish", postinst)
+        self.assertIn('"nginx-logrotate": True', (ROOT / "src/timer_policy.py").read_text())
         self.assertIn(
             "rm -f /var/lib/logrotate/"
             "status-argent-sentinel-nginx",

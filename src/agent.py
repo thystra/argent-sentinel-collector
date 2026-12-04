@@ -65,6 +65,17 @@ except ModuleNotFoundError:
     sys.modules.setdefault("ban_sync", ban_sync)
     _BAN_SYNC_SPEC.loader.exec_module(ban_sync)
 
+try:
+    import timer_policy
+except ModuleNotFoundError:
+    _TIMER_POLICY_SPEC = importlib.util.spec_from_file_location(
+        "timer_policy", Path(__file__).with_name("timer_policy.py")
+    )
+    if _TIMER_POLICY_SPEC is None or _TIMER_POLICY_SPEC.loader is None:
+        raise
+    timer_policy = importlib.util.module_from_spec(_TIMER_POLICY_SPEC)
+    _TIMER_POLICY_SPEC.loader.exec_module(timer_policy)
+
 APP_VERSION = "0.5.8.2"
 UTC = dt.timezone.utc
 LOG = logging.getLogger("argent-sentinel-agent")
@@ -202,6 +213,10 @@ def load_config(path: Path) -> dict[str, Any]:
 
 
 def validate_config(config: Mapping[str, Any]) -> None:
+    try:
+        timer_policy.overrides(config, "agent")
+    except timer_policy.TimerPolicyError as exc:
+        raise AgentError(str(exc)) from exc
     node_id = str(config.get("node", {}).get("id", "")).strip()
     if not node_id or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", node_id):
         raise AgentError("node.id must be a stable hostname-like identifier")

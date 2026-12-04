@@ -30,4 +30,4 @@ if os.environ['SSH_ONLY']=='1':
 t=p.with_suffix('.json.tmp'); t.write_text(json.dumps(c,indent=2,sort_keys=True)+'\n'); t.chmod(0o600); t.replace(p)
 PY
 /usr/bin/argent-sentinel-agent --config /etc/argent-sentinel/agent.json validate-config
-systemctl enable --now argent-sentinel-agent.timer
+/usr/sbin/argent-sentinel-timers --role agent apply

@@ -1,7 +1,21 @@
 #!/bin/sh
 # File: /home/alan/src/argent-sentinel-collector/packaging/deb/agent.postrm
 set -e
-if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then systemctl daemon-reload >/dev/null 2>&1 || true; fi
+if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+# An unpack abort calls the incoming postrm before the old postinst.
+case "$1" in
+    abort-install|abort-upgrade)
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1 &&
+           command -v python3 >/dev/null 2>&1; then
+            python3 - --role agent _abort <<'ARGENT_SENTINEL_TIMER_POLICY' || true
+@TIMER_POLICY@
+ARGENT_SENTINEL_TIMER_POLICY
+        fi
+        ;;
+esac
+
 if [ "$1" = purge ]; then
  rm -f /etc/argent-sentinel/agent.json /etc/argent-sentinel/agent-privacy.key
  # Node private keys and certificates are intentionally retained under pki/.

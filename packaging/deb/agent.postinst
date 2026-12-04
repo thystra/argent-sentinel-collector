@@ -6,6 +6,7 @@ CONFIG=/etc/argent-sentinel/agent.json
 EXAMPLE=/usr/share/argent-sentinel/agent.json.example
 case "$1" in
  configure)
+  trap '/usr/sbin/argent-sentinel-timers --role agent _restore || true' EXIT
   if ! getent group sentinel >/dev/null 2>&1; then addgroup --system sentinel >/dev/null; fi
   install -d -o root -g root -m 0750 /etc/argent-sentinel
   install -d -o root -g root -m 0700 /etc/argent-sentinel/pki
@@ -52,10 +53,14 @@ PY
   /usr/bin/argent-sentinel-agent --config "$CONFIG" validate-config
   if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload || true
-    systemctl enable argent-sentinel-agent.timer >/dev/null 2>&1 || true
-    systemctl restart argent-sentinel-agent.timer >/dev/null 2>&1 || systemctl start argent-sentinel-agent.timer >/dev/null 2>&1 || true
   fi
- ;; esac
+  /usr/sbin/argent-sentinel-timers --role agent _finish
+  trap - EXIT
+ ;;
+ abort-upgrade|abort-remove|abort-deconfigure)
+  /usr/sbin/argent-sentinel-timers --role agent _restore || true
+ ;;
+esac
 db_stop
 exit 0
 

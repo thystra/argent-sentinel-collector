@@ -131,7 +131,7 @@ class V0511Revision2Test(unittest.TestCase):
         # 0.5.8.2: pause_sentinel_timers (collector, dashboard-snapshot and
         # report-batch timers) replaced the inline collector-only stop.
         stop_timer = text.index("\n        pause_sentinel_timers\n")
-        self.assertIn("argent-sentinel-collector.timer", text[: text.index("# END timer-pause helpers")])
+        self.assertIn("timer_control _pause", text[: text.index("# END timer-pause helpers")])
         config_migrate = text.index(
             "/usr/sbin/argent-sentinel-config-migrate"
         )
@@ -139,7 +139,7 @@ class V0511Revision2Test(unittest.TestCase):
             '/usr/bin/argent-sentinel --config "$CONFIG" migrate'
         )
         restart_timer = text.index(
-            "systemctl restart argent-sentinel-collector.timer"
+            "        timer_control _finish"
         )
         self.assertLess(stop_timer, config_migrate)
         self.assertLess(stop_timer, database_migrate)
