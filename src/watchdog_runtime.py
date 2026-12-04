@@ -223,15 +223,33 @@ def alert_result(
     started: float,
     summary_limit: int = 400,
     runtime_extra: Mapping[str, Any] | None = None,
+    unverified: Iterable[str] = (),
 ) -> dict[str, Any]:
     """Build the module result for a set of ``{key: {"level", "text"}}`` alerts."""
 
     runtime = previous.get("runtime") if isinstance(previous.get("runtime"), Mapping) else {}
-    reset = bool(previous.get("notification_delivery_failed"))
+    deliveries = previous.get("notification_deliveries")
+    # Recovery delivery has its own retry state. A failed all-clear does not
+    # re-arm the active warning and page conditions.
+    reset = bool(previous.get("notification_delivery_failed")) if deliveries is None else any(
+        not item["success"] for group in ("admin", "emergency") for item in deliveries.get(group, [])
+    )
+    prior = runtime.get("announced")
+    if not isinstance(prior, Mapping):
+        prior = {}
     levels = {key: int(item["level"]) for key, item in alerts.items()}
-    outcome = reconcile_alerts(levels, runtime.get("announced"), reset=reset)
+    outcome = reconcile_alerts(levels, prior, reset=reset)
+    held = {key: prior[key] for key in unverified if key not in levels and isinstance(prior.get(key), int)}
+    outcome["announced"].update(held)
+    outcome["cleared"] = [key for key in outcome["cleared"] if key not in held]
+    awaiting_readings = any(level >= ALERT_PAGE for level in held.values())
     top = max(levels.values(), default=0)
-    status = "critical" if top >= ALERT_PAGE else "warning" if top >= ALERT_EMAIL else "healthy"
+    if top >= ALERT_PAGE:
+        status = "critical"
+    elif top >= ALERT_EMAIL or awaiting_readings:
+        status = "warning"
+    else:
+        status = "healthy"
     ordered = sorted(alerts.items(), key=lambda pair: (-int(pair[1]["level"]), pair[0]))
     if ordered:
         summary = "; ".join(str(item["text"]) for _, item in ordered)
@@ -239,6 +257,8 @@ def alert_result(
             summary = "URGENT: " + summary
     else:
         summary = healthy_summary
+    if awaiting_readings:
+        summary += ". Recovery awaits fresh readings"
     if len(summary) > summary_limit:
         summary = summary[: summary_limit - 3] + "..."
     announce = outcome["announce"]
@@ -258,7 +278,7 @@ def alert_result(
         "notify_emergency": any(level >= ALERT_PAGE for level in announce.values()),
         # No page-level condition left: let the runner send the recovery SMS
         # even while an email-level warning remains.
-        "emergency_clear": top < ALERT_PAGE,
+        "emergency_clear": top < ALERT_PAGE and not awaiting_readings,
         "duration_ms": round((time.monotonic() - started) * 1000),
     }
 

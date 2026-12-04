@@ -91,6 +91,13 @@ class ReconcileTests(unittest.TestCase):
         retry = runtime.alert_result({"a": {"level": 2, "text": "A bad"}},
                                      {"runtime": page["runtime"], "notification_delivery_failed": True}, **base)
         self.assertEqual(retry["event"], "alert-update")
+        retry_recovery = runtime.alert_result(
+            {"a": {"level": 1, "text": "A warm"}},
+            {"runtime": email["runtime"], "notification_delivery_failed": True,
+             "notification_deliveries": {"emergency_recovery": [{"success": False}]}}, **base,
+        )
+        self.assertEqual(retry_recovery["event"], "")
+        self.assertTrue(retry_recovery["emergency_clear"])
 
     def test_summary_is_capped_for_sms(self):
         alerts = {f"k{i}": {"level": 2, "text": "x" * 50} for i in range(20)}
@@ -306,7 +313,8 @@ class DiskValidateTests(unittest.TestCase):
         for change in ({"mode": "remediate"}, {"warn_celsius": 56}, {"page_celsius": 60}, {"urgent_celsius": 120},
                        {"trip_margin_celsius": 50}, {"clear_hysteresis_celsius": -1}, {"command_timeout_seconds": 1},
                        {"devices": ["sda"]}, {"devices": "x"}, {"exclude_devices": [1]}, {"smartctl_command": "smartctl"},
-                       {"warn_celsius": "hot"}):
+                       {"warn_celsius": "hot"}, {"device_types": {"/dev/sda": "auto"}},
+                       {"device_types": {"/dev/sda": "sat,auto"}}, {"device_types": {"sda": "sat"}}):
             self.assertTrue(dt.validate(dict(DISK_DEFINITION, **change)), change)
 
 
@@ -454,6 +462,33 @@ class IpmiRunnerTests(RunnerBase):
         self.assertEqual((len(self.admin_mails()), len(self.sms())), (2, 2))
         self.assertIn("CPU_FAN2 stopped", self.sms()[1])
 
+    def test_ipmi_access_loss_keeps_the_page_open_until_a_fresh_reading(self):
+        self.set(fans="sdr-fan-three-stopped.txt")
+        self.run_once()
+        self.put("ipmi.fail", "Permission denied\n")
+        for _ in range(2):
+            state = self.run_once()
+            self.assertFalse(state["emergency_clear"])
+            self.assertTrue(state["emergency_paged"])
+            self.assertEqual(len(self.sms()), 1)
+        (self.dir / "ipmi.fail").unlink()
+        self.assertEqual(self.run_once()["status"], "critical")
+        self.assertEqual(len(self.sms()), 1)
+        self.set(fans="sdr-fan-ok.txt")
+        self.assertEqual(self.run_once()["status"], "healthy")
+        self.assertEqual(len(self.sms()), 2)
+        self.assertIn("WATCHDOG RECOVERED", self.sms()[1])
+
+    def test_unknown_chassis_flag_keeps_the_page_open(self):
+        self.set(chassis="chassis-cooling-fault.txt")
+        self.run_once()
+        self.put("chassis.txt", "Cooling/Fan Fault : unknown\n")
+        self.assertFalse(self.run_once()["emergency_clear"])
+        self.assertEqual(len(self.sms()), 1)
+        self.set(chassis="chassis-ok.txt")
+        self.assertTrue(self.run_once()["emergency_clear"])
+        self.assertEqual(len(self.sms()), 2)
+
     def test_pulled_fan_lead_reads_no_reading_and_pages(self):
         self.set(fans="sdr-fan-no-reading.txt")
         state = self.run_once()
@@ -563,6 +598,7 @@ class DiskRunnerTests(RunnerBase):
     def setUp(self):
         super().setUp()
         self.definition["smartctl_command"] = str(self.dir / "smartctl")
+        self.definition["device_types"] = {"/dev/sdc": "scsi", "/dev/sdd": "sat", "/dev/sde": "sat"}
         self.put("scan.txt", "/dev/sdc -d scsi # /dev/sdc, SCSI device\n/dev/sdd -d scsi # /dev/sdd, SCSI device\n"
                               "/dev/sde -d scsi # /dev/sde, SCSI device\n/dev/nvme0 -d nvme # /dev/nvme0, NVMe device\n")
         self.disk("sdc", sas(44))
@@ -587,22 +623,40 @@ class DiskRunnerTests(RunnerBase):
     def test_cool_disks_are_silent_and_the_sleeping_one_is_never_woken(self):
         state = self.run_once()
         self.assertEqual(state["status"], "healthy", state["summary"])
-        self.assertEqual(state["summary"], "3 disk(s) checked, hottest sdc[ZL2FL80K] 44C, 1 in standby (not woken)")
+        self.assertEqual(state["summary"], "3 disk(s) checked, hottest sdc[ZL2FL80K] 44C, 1 in standby")
         self.assertEqual(state["details"]["standby"], ["/dev/sde"])
         self.assertEqual(state["metrics"]["checked"], 3)
         self.assertEqual(self.mails(), [])
         calls = self.calls("smartctl.calls")
         self.assertEqual(calls[0], "--scan")
-        self.assertEqual(len(calls), 5)
-        for call in calls[1:]:
-            self.assertIn("-n standby", call)       # smartctl checks the power state first
-            self.assertNotIn(" -t ", call)           # no self-test
-            self.assertNotIn("-d scsi", call)        # would hide SATA attributes behind the HBA
-            self.assertTrue(call.startswith("-i -A -n standby"), call)
+        self.assertEqual(calls[1:], [
+            "-i -A -d scsi -n standby /dev/sdc",
+            "-i -A -d sat -n standby,2,5 /dev/sdd",
+            "-i -A -d sat -n standby,2,5 /dev/sde",
+            "-i -A -d nvme /dev/nvme0",
+        ])
 
     def test_nvme_is_passed_its_device_type(self):
         self.run_once()
-        self.assertIn("-i -A -n standby -d nvme /dev/nvme0", self.calls("smartctl.calls"))
+        self.assertIn("-i -A -d nvme /dev/nvme0", self.calls("smartctl.calls"))
+
+    def test_ambiguous_or_missing_device_types_skip_reads(self):
+        self.definition["device_types"] = {}
+        state = self.run_once()
+        self.assertEqual(state["status"], "warning")
+        self.assertEqual(state["details"]["unknown_type"], ["/dev/sdc", "/dev/sdd", "/dev/sde"])
+        self.assertEqual(self.calls("smartctl.calls"), ["--scan", "-i -A -d nvme /dev/nvme0"])
+        self.definition["devices"] = ["/dev/sdc"]
+        self.run_once()
+        self.assertEqual(len(self.calls("smartctl.calls")), 2)
+
+    def test_unsupported_ata_power_check_never_retries_without_the_guard(self):
+        self.definition["devices"] = ["/dev/sdd"]
+        self.disk("sdd", "CHECK POWER MODE not implemented, exit(5)\n", rc=5)
+        state = self.run_once()
+        self.assertEqual(state["status"], "warning")
+        self.assertEqual(state["metrics"]["checked"], 0)
+        self.assertEqual(self.calls("smartctl.calls"), ["-i -A -d sat -n standby,2,5 /dev/sdd"])
 
     def test_email_at_50_only(self):
         state = self.sdc(50)
@@ -675,11 +729,29 @@ class DiskRunnerTests(RunnerBase):
             self.sdc(temperature)
         self.assertEqual(len(self.sms()), 3)   # page, recovered, page
 
-    def test_a_disk_that_goes_to_sleep_clears_its_alert(self):
+    def test_a_sleeping_disk_needs_a_fresh_reading_to_clear_its_alert(self):
         self.sdc(56)
         self.disk("sdc", disk_fix("smartctl-standby.txt"), rc=2)
-        state = self.run_once()
-        self.assertEqual(state["status"], "healthy")
+        for _ in range(2):
+            state = self.run_once()
+            self.assertFalse(state["emergency_clear"])
+            self.assertTrue(state["emergency_paged"])
+            self.assertEqual(len(self.sms()), 1)
+        self.assertEqual(self.sdc(44)["status"], "healthy")
+        self.assertEqual(len(self.sms()), 2)
+
+    def test_failed_scan_or_disappeared_disk_cannot_clear_the_page(self):
+        self.sdc(56)
+        command = self.definition["smartctl_command"]
+        self.definition["smartctl_command"] = str(self.dir / "does-not-exist")
+        self.assertFalse(self.run_once()["emergency_clear"])
+        self.definition["smartctl_command"] = command
+        scan = (self.dir / "scan.txt").read_text()
+        self.put("scan.txt", scan.split("\n", 1)[1])
+        self.assertFalse(self.run_once()["emergency_clear"])
+        self.assertEqual(len(self.sms()), 1)
+        self.put("scan.txt", scan)
+        self.assertTrue(self.sdc(44)["emergency_clear"])
         self.assertEqual(len(self.sms()), 2)
 
     def test_an_unreadable_disk_that_was_alerting_stays_alerting_without_repeats(self):
@@ -730,7 +802,7 @@ class DiskRunnerTests(RunnerBase):
         self.definition["devices"] = ["/dev/sdc", "/dev/sdd"]
         self.definition["exclude_devices"] = ["sdd"]
         self.run_once()
-        self.assertEqual(self.calls("smartctl.calls"), ["-i -A -n standby /dev/sdc"])
+        self.assertEqual(self.calls("smartctl.calls"), ["-i -A -d scsi -n standby /dev/sdc"])
         self.definition["devices"] = []
         self.definition["exclude_devices"] = ["nvme", "sde"]
         (self.dir / "smartctl.calls").unlink()

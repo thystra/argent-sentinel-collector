@@ -1,6 +1,7 @@
 {
   "clear_hysteresis_celsius": 2,
   "command_timeout_seconds": 20,
+  "device_types": {},
   "devices": [],
   "display_name": "Disk temperature",
   "enabled": false,

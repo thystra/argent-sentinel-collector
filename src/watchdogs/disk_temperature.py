@@ -2,11 +2,10 @@
 # src/watchdogs/disk_temperature.py
 """Disk temperature watchdog, observe-only.
 
-Reads each disk's temperature with ``smartctl -i -A -n standby`` and never
-wakes a sleeping drive: ``-n standby`` makes smartctl stop before touching a
-drive that is in STANDBY (or SLEEP), and such a drive is reported as skipped
-(a drive in standby is cool by definition).  No self-test is started and
-nothing is written to a disk.
+Reads temperatures with an explicit smartctl device type. ATA and SCSI
+probes request a power-mode check before reading SMART data. SCSI paths must
+be qualified by the operator because power-mode support varies by controller.
+A skipped drive keeps its last alert until a new reading can resolve it.
 
 Levels (all configurable; defaults shown):
 
@@ -39,7 +38,7 @@ from watchdog_runtime import (
     run_command,
 )
 
-STANDBY_RE = re.compile(r"Device is in (STANDBY|SLEEP)\b", re.I)
+STANDBY_RE = re.compile(r"Device is in (STANDBY(?:_Y)?|SLEEP|LOW POWER)\b", re.I)
 SCSI_TEMP_RE = re.compile(r"^Current Drive Temperature:\s*(-?\d+)\s*C", re.M)
 SCSI_TRIP_RE = re.compile(r"^Drive Trip Temperature:\s*(-?\d+)\s*C", re.M)
 NVME_TEMP_RE = re.compile(r"^Temperature:\s*(-?\d+)\s*Celsius", re.M)
@@ -52,6 +51,7 @@ MODEL_RES = (
 )
 ATTRIBUTE_IDS = ("194", "190")
 SCAN_RE = re.compile(r"^(/dev/\S+)(?:\s+-d\s+(\S+))?")
+DEVICE_TYPE_RE = re.compile(r"(?:ata|scsi|sat(?:,12|,16)?|nvme(?:,\d+)?)")
 MIN_PLAUSIBLE, MAX_PLAUSIBLE = -20, 130
 
 
@@ -77,9 +77,18 @@ def validate(config: Mapping[str, Any]) -> list[str]:
         value = config.get(key, [])
         if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
             errors.append(f"{key} must be a list of strings")
-    for item in config.get("devices", []) or []:
-        if isinstance(item, str) and not item.startswith("/dev/"):
-            errors.append(f"devices entry {item!r} must be a /dev path")
+    devices = config.get("devices", [])
+    if isinstance(devices, list):
+        for item in devices:
+            if isinstance(item, str) and not item.startswith("/dev/"):
+                errors.append(f"devices entry {item!r} must be a /dev path")
+    device_types = config.get("device_types", {})
+    if not isinstance(device_types, Mapping) or any(
+        not isinstance(path, str) or not path.startswith("/dev/")
+        or not isinstance(kind, str) or not DEVICE_TYPE_RE.fullmatch(kind)
+        for path, kind in device_types.items()
+    ):
+        errors.append("device_types must map /dev paths to explicit ata, sat, scsi or nvme types")
     if not str(config.get("smartctl_command", "/usr/sbin/smartctl")).startswith("/"):
         errors.append("smartctl_command must be an absolute path")
     return errors
@@ -173,14 +182,18 @@ def _short(device: str) -> str:
 
 def _devices(config: Mapping[str, Any], smartctl: str, timeout: float, details: dict[str, Any]) -> list[tuple[str, str | None]] | None:
     configured = [str(item) for item in config.get("devices", []) or []]
+    overrides = config.get("device_types", {})
     if configured:
-        devices: list[tuple[str, str | None]] = [(item, None) for item in configured]
+        devices = [(item, overrides.get(item)) for item in configured]
     else:
         result = run_command([smartctl, "--scan"], timeout=timeout)
         if result.get("returncode") != 0 or result.get("timed_out"):
             details["scan_error"] = str(result.get("stderr") or f"exit {result.get('returncode')}")[:300]
             return None
-        devices = parse_scan(str(result.get("stdout", "")))
+        devices = [
+            (path, overrides.get(path, kind if kind != "scsi" else None))
+            for path, kind in parse_scan(str(result.get("stdout", "")))
+        ]
     excluded = [str(item) for item in config.get("exclude_devices", []) or []]
     return [item for item in devices if not any(token in item[0] for token in excluded)]
 
@@ -193,9 +206,18 @@ def check(context: Mapping[str, Any], config: Mapping[str, Any], previous: Mappi
     runtime = previous.get("runtime") if isinstance(previous.get("runtime"), Mapping) else {}
     prior_levels = runtime.get("announced") if isinstance(runtime.get("announced"), Mapping) else {}
     prior_keys = runtime.get("device_keys") if isinstance(runtime.get("device_keys"), Mapping) else {}
-    device_keys: dict[str, str] = {}
-    details: dict[str, Any] = {"disks": {}, "standby": [], "unreadable": [], "skipped_deadline": []}
+    configured = config.get("devices", [])
+    excluded = config.get("exclude_devices", [])
+    device_keys = {
+        path: key for path, key in prior_keys.items()
+        if key in prior_levels and (not configured or path in configured)
+        and not any(token in path for token in excluded)
+    }
+    details: dict[str, Any] = {
+        "disks": {}, "standby": [], "unreadable": [], "skipped_deadline": [], "unknown_type": [],
+    }
     alerts: dict[str, dict[str, Any]] = {}
+    measured_keys: set[str] = set()
 
     devices = _devices(config, smartctl, timeout, details)
     if devices is None:
@@ -206,19 +228,27 @@ def check(context: Mapping[str, Any], config: Mapping[str, Any], previous: Mappi
             "text": f"disk temperatures NOT watched: smartctl --scan {kind} ({scan_error[:80] or 'no output'})",
         }
         devices = []
+    elif not devices:
+        alerts["disk:unavailable"] = {"level": ALERT_EMAIL, "text": "No disks selected for temperature monitoring"}
 
     checked = 0
     temperatures: dict[str, int] = {}
     for device, device_type in devices:
-        if time.monotonic() - started > budget:
+        if device_type is None or not DEVICE_TYPE_RE.fullmatch(device_type):
+            details["unknown_type"].append(device)
+            continue
+        remaining = budget - (time.monotonic() - started)
+        if remaining <= 0:
             details["skipped_deadline"].append(device)
             continue
-        args = [smartctl, "-i", "-A", "-n", "standby"]
-        # smartctl's own auto-detection handles SAT (SATA behind an HBA) and
-        # NVMe; ``-d scsi`` from --scan would hide the SATA attributes.
-        if device_type and device_type not in {"scsi", "auto"}:
-            args += ["-d", device_type]
-        result = run_command([*args, device], timeout=timeout)
+        args = [smartctl, "-i", "-A", "-d", device_type]
+        if device_type == "scsi":
+            args += ["-n", "standby"]
+        elif not device_type.startswith("nvme"):
+            # smartctl 7.4 can exit before SMART reads when an ATA power
+            # mode check is unsupported or returns an unknown value.
+            args += ["-n", "standby,2,5"]
+        result = run_command([*args, device], timeout=min(timeout, remaining))
         output = str(result.get("stdout", ""))
         info = parse_smartctl(output)
         if info["standby"]:
@@ -229,7 +259,7 @@ def check(context: Mapping[str, Any], config: Mapping[str, Any], previous: Mappi
         key = f"disk:{stable}" if stable else str(prior_keys.get(device) or f"disk:{device}")
         device_keys[device] = key
         name = _short(device)
-        if info["temperature"] is None:
+        if info["temperature"] is None or result.get("timed_out") or "ignoring -n option" in output:
             reason = str(result.get("stderr", "")).strip().splitlines()[-1:] or [f"exit {result.get('returncode')}"]
             details["unreadable"].append({"device": device, "reason": reason[0][:200]})
             held = int(prior_levels.get(key, 0) or 0)
@@ -238,6 +268,7 @@ def check(context: Mapping[str, Any], config: Mapping[str, Any], previous: Mappi
                 alerts[key] = {"level": held, "text": f"{name} unreadable (was alerting)"}
             continue
         checked += 1
+        measured_keys.add(key)
         temperature = info["temperature"]
         trip = info["trip"]
         prior = int(prior_levels.get(key, 0) or 0)
@@ -259,7 +290,12 @@ def check(context: Mapping[str, Any], config: Mapping[str, Any], previous: Mappi
                 text += f" (trip {trip}C)"
             alerts[key] = {"level": level, "text": text}
 
-    if devices and checked == 0 and not details["standby"]:
+    if details["unknown_type"]:
+        alerts["disk:device-type"] = {
+            "level": ALERT_EMAIL,
+            "text": "Set device_types for skipped disks " + ", ".join(details["unknown_type"]),
+        }
+    elif devices and checked == 0 and not details["standby"]:
         alerts.setdefault("disk:unreadable", {
             "level": ALERT_EMAIL,
             "text": f"no disk temperature could be read from {len(devices)} device(s) (permissions? smartctl missing?)",
@@ -277,7 +313,7 @@ def check(context: Mapping[str, Any], config: Mapping[str, Any], previous: Mappi
     if hottest:
         healthy += f", hottest {hottest[0]} {hottest[1]}C"
     if details["standby"]:
-        healthy += f", {len(details['standby'])} in standby (not woken)"
+        healthy += f", {len(details['standby'])} in standby"
     return alert_result(
         alerts,
         previous,
@@ -287,6 +323,7 @@ def check(context: Mapping[str, Any], config: Mapping[str, Any], previous: Mappi
         public_details={"checked": checked, "hottest_celsius": metrics["hottest_celsius"]},
         started=started,
         runtime_extra={"device_keys": device_keys},
+        unverified=set(device_keys.values()) - measured_keys,
     )
 
 

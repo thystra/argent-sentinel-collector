@@ -108,7 +108,7 @@ def parse_cooling_fault(text: str) -> bool | None:
     match = COOLING_RE.search(text)
     if not match:
         return None
-    return match.group(1).strip().lower() == "true"
+    return {"true": True, "false": False}.get(match.group(1).lower())
 
 
 def parse_sel(text: str) -> dict[str, Any]:
@@ -187,6 +187,8 @@ def check(context: Mapping[str, Any], config: Mapping[str, Any], previous: Mappi
     alerts: dict[str, dict[str, Any]] = {}
     details: dict[str, Any] = {"commands": {}}
     metrics: dict[str, Any] = {}
+    previous_keys = previous.get("runtime", {}).get("announced", {})
+    unverified: set[str] = set()
 
     def run(label: str, args: list[str]) -> str | None:
         result = run_command([ipmitool, *args], timeout=timeout)
@@ -224,6 +226,16 @@ def check(context: Mapping[str, Any], config: Mapping[str, Any], previous: Mappi
                 "text": "BMC reports no fan sensors (ipmitool sdr type Fan returned nothing)",
             }
         alerts.update(evaluate_fans(sensors, config))
+    fan_readings = {sensor["name"].casefold(): sensor for sensor in sensors}
+    ignored = {name.casefold() for name in config.get("ignore_sensors", [])}
+    for key in previous_keys:
+        if key.startswith("fan:"):
+            name, condition = key[4:].rsplit(":", 1)
+            if name.casefold() in ignored:
+                continue
+            sensor = fan_readings.get(name.casefold())
+            if sensor is None or (condition == "rpm" and sensor["rpm"] is None):
+                unverified.add(key)
     details["fans"] = sensors
     metrics["fans"] = len(sensors)
     metrics["fans_ok"] = sum(1 for item in sensors if item["status"] == "ok")
@@ -231,8 +243,9 @@ def check(context: Mapping[str, Any], config: Mapping[str, Any], previous: Mappi
     if rpms:
         metrics["min_rpm_seen"] = min(rpms)
 
-    if config.get("check_chassis", True) and not unavailable:
-        chassis_text = run("chassis", ["chassis", "status"])
+    if config.get("check_chassis", True):
+        chassis_text = None if unavailable else run("chassis", ["chassis", "status"])
+        fault = None
         if chassis_text is not None:
             fault = parse_cooling_fault(chassis_text)
             details["cooling_fault"] = fault
@@ -246,6 +259,8 @@ def check(context: Mapping[str, Any], config: Mapping[str, Any], previous: Mappi
                     "level": ALERT_PAGE,
                     "text": "chassis Cooling/Fan Fault is set",
                 }
+        if fault is None:
+            unverified.add("chassis:cooling-fault")
 
     if config.get("check_sel", True) and not unavailable:
         sel_text = run("sel", ["sel", "info"])
@@ -274,6 +289,7 @@ def check(context: Mapping[str, Any], config: Mapping[str, Any], previous: Mappi
         details=details,
         public_details={"fans": metrics["fans"], "fans_ok": metrics["fans_ok"]},
         started=started,
+        unverified=unverified,
     )
 
 

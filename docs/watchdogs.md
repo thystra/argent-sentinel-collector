@@ -277,12 +277,21 @@ only `nidhoggur`).
 ### Disk temperature (`disk_temperature`)
 
 Observe-only, packaged disabled (`60-disk_temperature.json`), every 600 s.
-Reads each disk with `smartctl -i -A -n standby` (devices from
-`smartctl --scan`, or `devices`, minus `exclude_devices`). `-n standby` stops
-smartctl before it touches a drive in STANDBY or SLEEP: such a drive is listed
-under `details.standby`, not woken, not alerted. No self-test is started and
-nothing is written. SCSI/SAS (`Current Drive Temperature`), ATA (attribute 194,
-else 190) and NVMe (composite `Temperature`) output are understood.
+Reads SMART temperatures using an explicit device type on every probe. With
+`devices: []`, discovery uses `smartctl --scan`; `exclude_devices` filters the
+results. Set `device_types` for each path listed explicitly in `devices` and
+for each discovered path reported as `scsi`. The latter may be either a SAS
+disk (`scsi`) or a SATA disk behind an HBA (`sat`). For example, a verified
+SAS path can be configured as `"device_types": {"/dev/sdc": "scsi"}`.
+An untyped or ambiguous path is skipped and reported to administrators.
+
+ATA/SAT probes ask smartctl 7.4 or later to skip SMART reads when a drive is
+asleep or the power-mode check is unsupported. SCSI probes use
+`-n standby`; verify standby behavior on the specific SAS drive and
+controller before configuring a SCSI path. Sleeping or unavailable devices
+keep any previous page open until a fresh reading can confirm recovery.
+No self-test is started. The module reads SCSI/SAS `Current Drive Temperature`,
+ATA attribute 194 (falling back to 190), and NVMe composite `Temperature`.
 
 | level | default | who |
 |---|---|---|
@@ -309,11 +318,13 @@ SMART attributes is read-only.
 Both modules save `runtime.announced` (`condition key -> level`) in their state
 file and return `event: "alert-update"` only when a condition is new or got
 worse; the runner then sends mail even though the overall status is unchanged.
-After a failed mail delivery the next run announces the active conditions again.
+After a failed alert delivery the next run announces the active conditions again.
+Failed recovery delivery is retried for the recipients still waiting.
 A manual `run --force --no-notify` still records what it saw as announced, so use
 `status` to look without consuming an alert.
-`emergency_clear: true` in a result tells the runner that no page-level
-condition remains (opt-in; other modules still wait for `healthy`).
+`emergency_clear: true` in a result confirms that the page-level conditions
+have cleared. Unavailable readings do not confirm recovery. Modules without
+this field still use `healthy` to trigger recovery.
 
 ## Commands
 
