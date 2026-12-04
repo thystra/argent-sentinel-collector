@@ -16,7 +16,7 @@ import signal
 import socket
 import sys
 import time
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from watchdog_runtime import (
     atomic_write_json,
@@ -252,6 +252,14 @@ def _emergency_recovery_body(hostname: str, state: Mapping[str, Any]) -> str:
     ]) + "\n"
 
 
+def _delivered_recipients(deliveries: Iterable[Mapping[str, Any]]) -> set[str]:
+    return {
+        recipient.casefold()
+        for delivery in deliveries if delivery["success"]
+        for recipient in delivery["recipients"]
+    }
+
+
 def send_state_notifications(
     config: Mapping[str, Any],
     previous: Mapping[str, Any],
@@ -290,15 +298,12 @@ def send_state_notifications(
     )
     hostname = _hostname(config)
     deliveries: dict[str, Any] = {}
-    # Emergency recipients that were paged get one all-clear when the module
-    # is healthy again. ``emergency_paged`` is carried in the state file and
-    # cleared as soon as the all-clear is sent, so it is sent exactly once
-    # (and never for a module that did not page anyone).
-    # A module may also declare the page-level condition gone while an
-    # email-level warning remains (``emergency_clear``, opt-in).
-    emergency_recovery = bool(previous.get("emergency_paged")) and (
-        current_status == "healthy" or bool(state.get("emergency_clear"))
-    )
+    # Older state files record only whether a page was delivered. New state
+    # records who still needs an all-clear so partial failures can be retried.
+    pending = {item.casefold() for item in previous.get("emergency_recovery_pending", [])}
+    if "emergency_recovery_pending" not in previous and previous.get("emergency_paged"):
+        pending = {item.casefold() for item in emergency}
+    recovery_recipients = [item for item in emergency if item.casefold() in pending]
     if should_admin:
         deliveries["admin"] = _mail(
             config,
@@ -315,20 +320,18 @@ def send_state_notifications(
             _emergency_body(hostname, state),
             individual=True,
         )
-    if emergency_recovery:
+    if recovery_recipients and state.get("emergency_clear", current_status == "healthy"):
         deliveries["emergency_recovery"] = _mail(
             config,
-            emergency,
+            recovery_recipients,
             f"[{hostname}] WATCHDOG RECOVERED",
             _emergency_recovery_body(hostname, state),
             individual=True,
         )
-    paged = bool(previous.get("emergency_paged"))
-    if emergency_recovery:
-        paged = False
-    if should_emergency and any(item.get("success") for item in deliveries.get("emergency", [])):
-        paged = True
-    state["emergency_paged"] = paged
+    pending.difference_update(_delivered_recipients(deliveries.get("emergency_recovery", [])))
+    pending.update(_delivered_recipients(deliveries.get("emergency", [])))
+    state["emergency_recovery_pending"] = [item for item in emergency if item.casefold() in pending]
+    state["emergency_paged"] = bool(state["emergency_recovery_pending"])
     if deliveries:
         state["notification_deliveries"] = deliveries
 
@@ -590,14 +593,17 @@ def run_watchdog(
         "event": result.get("event", ""),
         "notify_admin": bool(result.get("notify_admin", False)),
         "notify_emergency": bool(result.get("notify_emergency", False)),
-        "emergency_clear": bool(result.get("emergency_clear", False)),
         "notification_failure_threshold": max(
             1, int(definition.get("notification_failure_threshold", 1) or 1)
         ),
         "definition_source": definition.get("_source"),
     }
+    if "emergency_clear" in result:
+        state["emergency_clear"] = bool(result["emergency_clear"])
     state["history"] = _history(previous, state)
     state["emergency_paged"] = bool(previous.get("emergency_paged"))
+    if "emergency_recovery_pending" in previous:
+        state["emergency_recovery_pending"] = previous["emergency_recovery_pending"]
     if notify:
         send_state_notifications(config, previous, state)
         deliveries = state.get("notification_deliveries", {})

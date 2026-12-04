@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -117,10 +118,57 @@ class EmergencyRecoveryTests(base.RunnerDeliveryTests):
         self.assertTrue(silent["emergency_paged"])
         self.assertEqual(len(self.emergency_mails()), 1)
 
+    def test_only_paged_recipients_with_failed_recovery_are_retried(self):
+        recipients = ["pager@example.invalid", "second@example.invalid", "third@example.invalid"]
+        self.config["notifications"]["emergency_recipients"] = recipients
+        fail = {("CRITICAL", recipients[2]), ("RECOVERED", recipients[1])}
+        attempts = []
+
+        def mail(args, **kwargs):
+            subject, *addresses = args[2:]
+            attempts.extend((subject, address) for address in addresses)
+            rc = int(any(subject.endswith(event) and address in addresses for event, address in fail))
+            return {"returncode": rc}
+
+        with patch("watchdog.run_command", side_effect=mail):
+            self.step("ledger-six-hours.jsonl")
+            state = self.step("ledger-recovered.jsonl")
+            self.assertEqual(state["emergency_recovery_pending"], [recipients[1]])
+            self.assertTrue(state["emergency_paged"])
+            self.assertTrue(state["notification_delivery_failed"])
+            fail.clear()
+            state = self.step("ledger-recovered.jsonl")
+            self.assertFalse(state["emergency_paged"])
+            self.assertFalse(state["notification_delivery_failed"])
+            self.step("ledger-recovered.jsonl")
+        self.assertEqual(
+            [address for subject, address in attempts if subject.endswith("WATCHDOG RECOVERED")],
+            [recipients[0], recipients[1], recipients[1]],
+        )
+
 
 class MaintenanceMarkerTests(unittest.TestCase):
     def evaluate(self, now, events, marker_state, config=CONFIG, **kw):
         return zr.evaluate(events, fresh(now, config), [], config, now=now, marker=marker_state, **kw)
+
+    def test_a_skip_keeps_the_previous_failure_until_a_success(self):
+        now = int(time.time())
+        events = [
+            ev(now, "HIWRITE", "success", 30, rc=0),
+            ev(now, "HIWRITE", "attempt", 20),
+            ev(now, "HIWRITE", "failure", 19, rc=2),
+            ev(now, "HIWRITE", "skip", 10, rc=0),
+            ev(now, "NEST-ZFS", "attempt", 20),
+            ev(now, "NEST-ZFS", "success", 19, rc=0),
+        ]
+        active = assess(now, marker(now))
+        result = self.evaluate(now, zr.parse_ledger(map(json.dumps, events)), active)
+        self.assertEqual(result["status"], "warning")
+        self.assertIn("HIWRITE: last run failed (rc=2)", result["problems"])
+        events.append(ev(now, "HIWRITE", "success", 5, rc=0))
+        self.assertEqual(
+            self.evaluate(now, zr.parse_ledger(map(json.dumps, events)), active)["status"], "healthy"
+        )
 
     def test_active_marker_mutes_lock_hold_alerts_only(self):
         now = int(time.time())
