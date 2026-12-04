@@ -16,7 +16,7 @@ import signal
 import socket
 import sys
 import time
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from watchdog_runtime import (
     atomic_write_json,
@@ -243,6 +243,23 @@ def _emergency_body(hostname: str, state: Mapping[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _emergency_recovery_body(hostname: str, state: Mapping[str, Any]) -> str:
+    return "\n".join([
+        f"{hostname} WATCHDOG RECOVERED",
+        str(state.get("display_name", state.get("id"))),
+        str(state.get("summary", "")),
+        f"Time: {state.get('checked_at')}",
+    ]) + "\n"
+
+
+def _delivered_recipients(deliveries: Iterable[Mapping[str, Any]]) -> set[str]:
+    return {
+        recipient.casefold()
+        for delivery in deliveries if delivery["success"]
+        for recipient in delivery["recipients"]
+    }
+
+
 def send_state_notifications(
     config: Mapping[str, Any],
     previous: Mapping[str, Any],
@@ -277,6 +294,12 @@ def send_state_notifications(
     )
     hostname = _hostname(config)
     deliveries: dict[str, Any] = {}
+    # Older state files record only whether a page was delivered. New state
+    # records who still needs an all-clear so partial failures can be retried.
+    pending = {item.casefold() for item in previous.get("emergency_recovery_pending", [])}
+    if "emergency_recovery_pending" not in previous and previous.get("emergency_paged"):
+        pending = {item.casefold() for item in emergency}
+    recovery_recipients = [item for item in emergency if item.casefold() in pending]
     if should_admin:
         deliveries["admin"] = _mail(
             config,
@@ -293,6 +316,18 @@ def send_state_notifications(
             _emergency_body(hostname, state),
             individual=True,
         )
+    if recovery_recipients and current_status == "healthy":
+        deliveries["emergency_recovery"] = _mail(
+            config,
+            recovery_recipients,
+            f"[{hostname}] WATCHDOG RECOVERED",
+            _emergency_recovery_body(hostname, state),
+            individual=True,
+        )
+    pending.difference_update(_delivered_recipients(deliveries.get("emergency_recovery", [])))
+    pending.update(_delivered_recipients(deliveries.get("emergency", [])))
+    state["emergency_recovery_pending"] = [item for item in emergency if item.casefold() in pending]
+    state["emergency_paged"] = bool(state["emergency_recovery_pending"])
     if deliveries:
         state["notification_deliveries"] = deliveries
 
@@ -560,6 +595,9 @@ def run_watchdog(
         "definition_source": definition.get("_source"),
     }
     state["history"] = _history(previous, state)
+    state["emergency_paged"] = bool(previous.get("emergency_paged"))
+    if "emergency_recovery_pending" in previous:
+        state["emergency_recovery_pending"] = previous["emergency_recovery_pending"]
     if notify:
         send_state_notifications(config, previous, state)
         deliveries = state.get("notification_deliveries", {})

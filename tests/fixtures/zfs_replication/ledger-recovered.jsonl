@@ -1,0 +1,6 @@
+{"min": 400, "job": "HIWRITE", "event": "attempt"}
+{"min": 330, "job": "HIWRITE", "event": "failure", "rc": 1}
+{"min": 35, "job": "HIWRITE", "event": "attempt"}
+{"min": 2, "job": "HIWRITE", "event": "success", "rc": 0}
+{"min": 50, "job": "NEST-ZFS", "event": "attempt"}
+{"min": 45, "job": "NEST-ZFS", "event": "success", "rc": 0}
