@@ -779,16 +779,18 @@ class MaintainerScriptTests(unittest.TestCase):
 class ReleaseMetadataTests(unittest.TestCase):
     def test_changelog_documents_release_and_rollback(self) -> None:
         text = (ROOT / "CHANGELOG.md").read_text()
-        self.assertTrue(text.startswith("## 0.5.8.2"))
-        head = text.split("## 0.5.8.1", 1)[0]
-        self.assertIn("0.5.8.1-1", head)
-        self.assertIn("#13", head)
-        self.assertIn("lock_wait_seconds", head)
+        self.assertTrue(text.startswith("## 0.5.8.3"))
+        head = text.split("## 0.5.8.2", 1)[0]
+        self.assertIn("0.5.8.2-1", head)
+        self.assertIn("#17", head)
+        self.assertIn("#16", head)
+        self.assertIn("nginx-429-export", head)
+        self.assertIn("collector.json", head)
 
     def test_version_files(self) -> None:
-        self.assertEqual("0.5.8.2", (ROOT / "VERSION").read_text().strip())
-        self.assertIn('APP_VERSION = "0.5.8.2"', (ROOT / "src/collector.py").read_text())
-        self.assertIn("0.5.8.2", (ROOT / "packaging/build_debs.py").read_text())
+        self.assertEqual("0.5.8.3", (ROOT / "VERSION").read_text().strip())
+        self.assertIn('APP_VERSION = "0.5.8.3"', (ROOT / "src/collector.py").read_text())
+        self.assertIn("0.5.8.3", (ROOT / "packaging/build_debs.py").read_text())
 
 
 if __name__ == "__main__":

@@ -29,11 +29,11 @@ reproducible by setting `SOURCE_DATE_EPOCH`.
 On `fafnir`, start in a clean checkout of the verified, signed release tag.
 Use an empty output directory so every published package and the checksum
 file come from the same build. Record the tag's commit SHA with the release
-notes. For 0.5.8.2, build Debian revision `1`.
+notes. For 0.5.8.3, build Debian revision `1`.
 
 ```bash
-git verify-tag v0.5.8.2 &&
-  test "$(git rev-parse HEAD)" = "$(git rev-parse 'v0.5.8.2^{commit}')" &&
+git verify-tag v0.5.8.3 &&
+  test "$(git rev-parse HEAD)" = "$(git rev-parse 'v0.5.8.3^{commit}')" &&
   test -z "$(git status --porcelain)" &&
   release_dir=$(mktemp -d) &&
   (umask 022 && ./scripts/build-debs.sh --revision 1 --output-dir "$release_dir") &&
@@ -124,7 +124,14 @@ and active states. Use `--role server` or `--role agent` before the command
 to target one package on a combined host. `--timer nginx-429-export` limits
 an operation to that timer.
 
-## Roll out 0.5.8.2 on nidhoggur and hermod
+## Roll out 0.5.8.3 on nidhoggur and hermod
+
+**Hard prerequisite:** before unpack or configure on `nidhoggur`, merge
+`"timers": { "nginx-429-export": false }` into the existing
+`/etc/argent-sentinel/collector.json`. Do not replace the file. A prior
+`systemctl disable` of `argent-sentinel-nginx-429-export.timer` is not
+enough; if the key is omitted, package configuration will enable and start
+that timer again (issue #16). See [Configure timers](#configure-timers).
 
 Stage the four published `.deb` files and the matching `SHA256SUMS` in a
 separate directory on each host. Apply the server upgrade first and verify
@@ -140,19 +147,21 @@ On `nidhoggur`, run from the staged release directory. Supply all four
 packages together to keep the exact-version dependencies satisfied.
 
 ```bash
-set -- ./argent-sentinel-common_0.5.8.2-1_all.deb \
-  ./argent-sentinel-agent_0.5.8.2-1_all.deb \
-  ./argent-sentinel-server_0.5.8.2-1_all.deb \
-  ./argent-sentinel_0.5.8.2-1_all.deb
+set -- ./argent-sentinel-common_0.5.8.3-1_all.deb \
+  ./argent-sentinel-agent_0.5.8.3-1_all.deb \
+  ./argent-sentinel-server_0.5.8.3-1_all.deb \
+  ./argent-sentinel_0.5.8.3-1_all.deb
 sha256sum --strict --check SHA256SUMS &&
   sudo apt-get --no-remove install "$@" &&
   dpkg-query -W argent-sentinel-common argent-sentinel-agent \
     argent-sentinel-server argent-sentinel &&
   systemctl is-active argent-sentinel-collector.timer &&
-  systemctl is-active argent-sentinel-report-batch.timer
+  systemctl is-active argent-sentinel-report-batch.timer &&
+  systemctl is-enabled argent-sentinel-nginx-429-export.timer
 ```
 
-Confirm the four package versions are `0.5.8.2-1`. Observe a scheduled
+Confirm the four package versions are `0.5.8.3-1`, and that
+`argent-sentinel-nginx-429-export.timer` is `disabled`. Observe a scheduled
 collector cycle and the next scheduled report batch. Check the collector's
 configured log for a successful run, including any lock wait and acquisition.
 The report batch can send provider email when reporting is configured, so
@@ -164,18 +173,16 @@ packages together.
 ```bash
 sha256sum --strict --check SHA256SUMS &&
   sudo apt-get --no-remove install \
-    ./argent-sentinel-common_0.5.8.2-1_all.deb \
-    ./argent-sentinel-agent_0.5.8.2-1_all.deb &&
+    ./argent-sentinel-common_0.5.8.3-1_all.deb \
+    ./argent-sentinel-agent_0.5.8.3-1_all.deb &&
   dpkg-query -W argent-sentinel-common argent-sentinel-agent &&
   systemctl is-active argent-sentinel-agent.timer
 ```
 
-Confirm both package versions are `0.5.8.2-1` and verify a successful agent
-submission on the next scheduled run. Keep the verified `0.5.8.1-1` packages
-available. To restore fail-fast locking on `nidhoggur`, set
-`lock_wait_seconds` to `0` in `/etc/argent-sentinel/collector.json`. For a
-package rollback, use the same host-specific package sets at `0.5.8.1-1` in
-one APT transaction per host.
+Confirm both package versions are `0.5.8.3-1` and verify a successful agent
+submission on the next scheduled run. Keep the verified `0.5.8.2-1` packages
+available. For a package rollback, use the same host-specific package sets at
+`0.5.8.2-1` in one APT transaction per host.
 
 The server package pauses the collector, dashboard-snapshot and report-batch
 timers while it configures. Running oneshot jobs get a drain period before

@@ -535,7 +535,7 @@ class V0521Test(unittest.TestCase):
 
     def test_release_markers(self) -> None:
         self.assertEqual(
-            "0.5.8.2",
+            "0.5.8.3",
             (ROOT / "VERSION").read_text(encoding="utf-8").strip(),
         )
         batcher = (ROOT / "src/report_batcher.py").read_text(
@@ -547,7 +547,7 @@ class V0521Test(unittest.TestCase):
         builder = (ROOT / "packaging/build_debs.py").read_text(
             encoding="utf-8"
         )
-        self.assertIn('upstream != "0.5.8.2"', builder)
+        self.assertIn('upstream != "0.5.8.3"', builder)
         self.assertIn('"test_v0521.py"', builder)
 
 

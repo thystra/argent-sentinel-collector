@@ -61,7 +61,7 @@ except ModuleNotFoundError:
     sys.modules.setdefault("ban_sync", ban_sync)
     _BAN_SYNC_SPEC.loader.exec_module(ban_sync)
 
-APP_VERSION = "0.5.8.2"
+APP_VERSION = "0.5.8.3"
 LOG = logging.getLogger("argent-sentinel-api")
 
 DEFAULTS: dict[str, Any] = {

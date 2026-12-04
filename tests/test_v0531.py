@@ -27,11 +27,11 @@ UTC = dt.timezone.utc
 
 class V0531Test(unittest.TestCase):
     def test_release_and_schema_markers(self) -> None:
-        self.assertEqual("0.5.8.2", (ROOT / "VERSION").read_text().strip())
-        self.assertEqual("0.5.8.2", collector.APP_VERSION)
-        self.assertEqual("0.5.8.2", dashboard.APP_VERSION)
-        self.assertEqual("0.5.8.2", dashboard_snapshot.APP_VERSION)
-        self.assertEqual("0.5.8.2", review_processor.APP_VERSION)
+        self.assertEqual("0.5.8.3", (ROOT / "VERSION").read_text().strip())
+        self.assertEqual("0.5.8.3", collector.APP_VERSION)
+        self.assertEqual("0.5.8.3", dashboard.APP_VERSION)
+        self.assertEqual("0.5.8.3", dashboard_snapshot.APP_VERSION)
+        self.assertEqual("0.5.8.3", review_processor.APP_VERSION)
         self.assertEqual(9, review_queue.SCHEMA_VERSION)
 
     def test_collector_accepts_dedicated_protected_cidrs(self) -> None:

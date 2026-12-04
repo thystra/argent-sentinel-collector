@@ -32,12 +32,12 @@ class Completed:
 
 class V0530Test(unittest.TestCase):
     def test_release_and_schema_markers(self) -> None:
-        self.assertEqual("0.5.8.2", (ROOT / "VERSION").read_text().strip())
-        self.assertEqual("0.5.8.2", collector.APP_VERSION)
+        self.assertEqual("0.5.8.3", (ROOT / "VERSION").read_text().strip())
+        self.assertEqual("0.5.8.3", collector.APP_VERSION)
         self.assertEqual(9, collector.SCHEMA_VERSION)
         self.assertEqual(9, review_queue.SCHEMA_VERSION)
-        self.assertEqual("0.5.8.2", review_processor.APP_VERSION)
-        self.assertEqual("0.5.8.2", dashboard.APP_VERSION)
+        self.assertEqual("0.5.8.3", review_processor.APP_VERSION)
+        self.assertEqual("0.5.8.3", dashboard.APP_VERSION)
         build_script = (ROOT / "packaging/build_debs.py").read_text(encoding="utf-8")
         self.assertIn('"test_v0530.py"', build_script)
 

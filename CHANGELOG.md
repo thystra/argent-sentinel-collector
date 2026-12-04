@@ -1,7 +1,62 @@
-## 0.5.8.2 (unreleased — collector lock retry, timer pause, timer re-arm)
+## 0.5.8.3 (unreleased — configurable timer enablement)
 
-Fixes found rolling 0.5.8.1 out on nidhoggur (2026-12-03). Not tagged,
-released or deployed.
+PR #17, fixing issue #16. Not tagged, released or deployed.
+
+### Feature: configure packaged systemd timers from Sentinel settings
+
+- A `timers` object in `/etc/argent-sentinel/collector.json` sets enablement
+  for every server timer (`collector`, `watchdog`, `dashboard-snapshot`,
+  `report-batch`, `fail2ban-export`, `nginx-429-export`, `awstats`,
+  `nginx-logrotate`, `review-digest`). The agent timer is set in
+  `/etc/argent-sentinel/agent.json`. A missing object or key uses the packaged
+  default, which is currently enabled for every timer. Each value must be a
+  JSON boolean: `false` disables and stops the timer; `true` enables it and
+  starts its schedule. Invalid values and unknown names fail `validate-config`
+  and `argent-sentinel-timers`.
+- `argent-sentinel-timers status` and `apply` inspect or apply the policy.
+  Server and agent maintainer scripts use the same policy for preinst,
+  configure, and unpack-abort recovery. A paused or previously active timer is
+  restored only when the config still allows it. Local systemd masks are left
+  in place.
+- This closes issue #16: upgrading to 0.5.8.2 re-enabled
+  `argent-sentinel-nginx-429-export.timer` on nidhoggur because the maintainer
+  scripts enabled packaged timers unconditionally. IT Manager had to disable
+  that timer again by hand (3 Dec 2026, 8:09 PM ET).
+
+### Hard prerequisite before upgrading
+
+- To keep the Nginx 429 exporter off, merge this into the existing
+  `/etc/argent-sentinel/collector.json` **before** unpack or configure. Do not
+  replace the file with only this object:
+
+```json
+{
+  "timers": {
+    "nginx-429-export": false
+  }
+}
+```
+
+- A prior `systemctl disable` alone is not enough. If the key is omitted,
+  package `_finish` uses the default `true` and will enable and start the
+  timer again. `collector.json` is not a dpkg conffile, so
+  `--force-confold` does not protect it; the server `postinst` preserves an
+  existing file and only adds wholly missing top-level keys. The string
+  `"false"` is rejected. If the key is added only after the upgrade, run
+  `sudo argent-sentinel-timers apply`.
+
+### Rollback
+
+- Reinstall `0.5.8.2-1` (all four packages in one APT transaction on
+  nidhoggur; `common` and `agent` on hermod).
+
+## 0.5.8.2 (collector lock retry, timer pause, timer re-arm)
+
+Released as tag `v0.5.8.2` at `18b138e591438867b577236e0578d2720cb4fe46`
+(3 Dec 2026). That tag also includes PRs #11, #12 and #15, which are not
+described in this section.
+
+Fixes found rolling 0.5.8.1 out on nidhoggur (2026-12-03).
 
 ### Fix: collector lock still lost to a long dashboard snapshot
 

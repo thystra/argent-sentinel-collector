@@ -136,6 +136,12 @@ After implementation or deployment decisions, review and update:
   commented EOF marker when the format supports comments.
 
 ## Current reporting checkpoint
+- Version 0.5.8.3 (branch `release/0.5.8.3`) makes packaged timer enablement
+  configurable (`timers` in `collector.json` / `agent.json`, PR #17, issue
+  #16). Before upgrading nidhoggur, set `timers.nginx-429-export` to `false`
+  in `/etc/argent-sentinel/collector.json` or the 429-export timer will be
+  re-enabled. Not deployed: needs Alan's review, a merge, a `v0.5.8.3` tag,
+  and a separate deploy OK. Rollback: reinstall `0.5.8.2-1`.
 - Version 0.5.8.2 (branch `release/0.5.8.2`) fixes the 0.5.8.1 rollout
   findings: `migrate` returns early, lock-free, when the schema is current;
   `lock_retry_attempts`/`lock_retry_backoff_seconds` retry the lock for

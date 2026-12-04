@@ -24,17 +24,17 @@ def load_builder():
 
 class V046Test(unittest.TestCase):
     def test_release_versions_are_consistent(self) -> None:
-        self.assertEqual("0.5.8.2", (ROOT / "VERSION").read_text().strip())
+        self.assertEqual("0.5.8.3", (ROOT / "VERSION").read_text().strip())
         for relative in (
             "src/collector.py",
             "src/agent.py",
             "src/server_api.py",
         ):
             source = (ROOT / relative).read_text()
-            self.assertIn('APP_VERSION = "0.5.8.2"', source)
+            self.assertIn('APP_VERSION = "0.5.8.3"', source)
 
         builder = (ROOT / "packaging/build_debs.py").read_text()
-        self.assertIn('if upstream != "0.5.8.2":', builder)
+        self.assertIn('if upstream != "0.5.8.3":', builder)
         self.assertIn('"test_v046.py"', builder)
 
     def test_server_package_root_contains_timer_assets(self) -> None:

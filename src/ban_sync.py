@@ -50,7 +50,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-APP_VERSION = "0.5.8.2"
+APP_VERSION = "0.5.8.3"
 UTC = dt.timezone.utc
 
 SCHEMA_VERSION = 1

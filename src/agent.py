@@ -76,7 +76,7 @@ except ModuleNotFoundError:
     timer_policy = importlib.util.module_from_spec(_TIMER_POLICY_SPEC)
     _TIMER_POLICY_SPEC.loader.exec_module(timer_policy)
 
-APP_VERSION = "0.5.8.2"
+APP_VERSION = "0.5.8.3"
 UTC = dt.timezone.utc
 LOG = logging.getLogger("argent-sentinel-agent")
 
