@@ -2,7 +2,7 @@
 Description=Refresh Argent Sentinel dashboard every minute
 
 [Timer]
-OnBootSec=45s
+OnActiveSec=45s
 OnUnitActiveSec=1min
 AccuracySec=10s
 RandomizedDelaySec=5s

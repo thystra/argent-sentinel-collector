@@ -2,7 +2,7 @@
 Description=Collect Fail2ban ban events every minute
 
 [Timer]
-OnBootSec=2min
+OnActiveSec=1min
 OnUnitActiveSec=1min
 Persistent=true
 AccuracySec=10s

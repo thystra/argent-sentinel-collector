@@ -57,7 +57,7 @@ except ModuleNotFoundError:
 
 LOG = logging.getLogger("argent-sentinel")
 UTC = dt.timezone.utc
-APP_VERSION = "0.5.8.1"
+APP_VERSION = "0.5.8.2"
 SCHEMA_VERSION = 9
 
 DEFAULTS: dict[str, Any] = {
@@ -75,6 +75,15 @@ DEFAULTS: dict[str, Any] = {
     # ExecStartPre migrate exit 1 whenever the two timers overlapped. 0 restores
     # the historical fail-fast behaviour.
     "lock_wait_seconds": 45,
+    # Bounded retry with exponential backoff layered on lock_wait_seconds for
+    # the long-running lock takers (migrate, protection-state-refresh and
+    # report-batch). A dashboard snapshot can hold the lock longer than one
+    # wait (about 52 s observed on nidhoggur), so each of these commands makes
+    # up to lock_retry_attempts further waits, sleeping
+    # lock_retry_backoff_seconds, then twice that, and so on (capped at 120 s)
+    # between waits. Ignored when lock_wait_seconds is 0 (fail fast).
+    "lock_retry_attempts": 2,
+    "lock_retry_backoff_seconds": 15,
     "incoming_globs": [
         "/var/lib/argent-sentinel/drop/wordpress/*/incoming/*.json",
         "/var/lib/argent-sentinel/drop/remote/*/events/incoming/*.json",
@@ -515,6 +524,7 @@ def load_config(path: Path) -> dict[str, Any]:
 
 def validate_config(config: Mapping[str, Any]) -> None:
     lock_wait_seconds(config)
+    lock_retry_policy(config)
     policy = config["policy"]
     for name in (
         "window_seconds",
@@ -1070,11 +1080,36 @@ def lock_wait_seconds(config: Mapping[str, Any]) -> float:
     return float(value)
 
 
+MAX_LOCK_RETRY_ATTEMPTS = 10
+MAX_LOCK_RETRY_BACKOFF_SECONDS = 120
+
+
+def lock_retry_policy(config: Mapping[str, Any]) -> tuple[int, float]:
+    """Return the validated (attempts, backoff seconds) lock retry policy."""
+    attempts = config.get("lock_retry_attempts", 0)
+    if isinstance(attempts, bool) or not isinstance(attempts, int):
+        raise CollectorError("lock_retry_attempts must be an integer")
+    if attempts < 0 or attempts > MAX_LOCK_RETRY_ATTEMPTS:
+        raise CollectorError(
+            f"lock_retry_attempts must be between 0 and {MAX_LOCK_RETRY_ATTEMPTS}"
+        )
+    backoff = config.get("lock_retry_backoff_seconds", 0)
+    if isinstance(backoff, bool) or not isinstance(backoff, (int, float)):
+        raise CollectorError("lock_retry_backoff_seconds must be a number")
+    if backoff < 0 or backoff > MAX_LOCK_RETRY_BACKOFF_SECONDS:
+        raise CollectorError(
+            "lock_retry_backoff_seconds must be between 0 and "
+            f"{MAX_LOCK_RETRY_BACKOFF_SECONDS}"
+        )
+    return attempts, float(backoff)
+
+
 @contextlib.contextmanager
 def process_lock(
     path: Path,
     wait_seconds: float = 0.0,
     poll_interval: float = 0.2,
+    retry: tuple[int, float] = (0, 0.0),
 ) -> Iterator[None]:
     """Hold the exclusive collector lock, waiting at most ``wait_seconds``.
 
@@ -1084,19 +1119,43 @@ def process_lock(
     instead of a failed systemd start; a lock that stays busy past the bound
     still raises the historical ``LOCK_BUSY_MESSAGE`` so a genuinely stuck
     holder remains visible.
+
+    ``retry`` is ``(attempts, backoff_seconds)``: after a full wait expires the
+    caller sleeps ``backoff_seconds`` (doubling each time, capped at
+    ``MAX_LOCK_RETRY_BACKOFF_SECONDS``) and waits again, up to ``attempts``
+    more times, before raising. A ``wait_seconds`` of 0 always fails fast and
+    ignores ``retry``.
     """
     ensure_parent(path)
+    attempts, backoff = retry
+    if wait_seconds <= 0:
+        attempts = 0
     with path.open("a+", encoding="utf-8") as handle:
-        deadline = time.monotonic() + max(0.0, float(wait_seconds))
         started = time.monotonic()
         announced = False
+        attempt = 0
+        deadline = time.monotonic() + max(0.0, float(wait_seconds))
         while True:
             try:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError as exc:
                 if time.monotonic() >= deadline:
-                    raise CollectorError(LOCK_BUSY_MESSAGE) from exc
+                    if attempt >= attempts:
+                        raise CollectorError(LOCK_BUSY_MESSAGE) from exc
+                    pause = min(
+                        float(backoff) * (2 ** attempt),
+                        float(MAX_LOCK_RETRY_BACKOFF_SECONDS),
+                    )
+                    attempt += 1
+                    LOG.warning(
+                        "Shared collector lock %s still busy after %gs; "
+                        "retry %d/%d after %gs",
+                        path, wait_seconds, attempt, attempts, pause,
+                    )
+                    time.sleep(pause)
+                    deadline = time.monotonic() + max(0.0, float(wait_seconds))
+                    continue
                 if not announced:
                     LOG.info(
                         "Shared collector lock %s is busy; waiting up to %gs",
@@ -1112,6 +1171,37 @@ def process_lock(
                 time.monotonic() - started,
             )
         yield
+
+
+def schema_is_current(path: Path) -> bool:
+    """Return True when the state database was already migrated by this build.
+
+    Read-only and lock-free: it opens the database with ``mode=ro`` and only
+    compares the ``schema_version`` and ``schema_app_version`` stamps that
+    ``StateDB.install()`` writes last, after every table and column exists. A
+    missing file, a missing stamp (a database last touched by an older
+    release), a stamp for another version, or any SQLite error (locked,
+    corrupt, unreadable) returns False so the caller falls back to the full,
+    locked migration.
+    """
+    try:
+        if not path.is_file():
+            return False
+        uri = "file:" + urllib.parse.quote(str(path)) + "?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=2)
+        try:
+            rows = dict(conn.execute(
+                "SELECT key, value FROM schema_meta"
+                " WHERE key IN ('schema_version', 'schema_app_version')"
+            ).fetchall())
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError, ValueError):
+        return False
+    return (
+        rows.get("schema_version") == str(SCHEMA_VERSION)
+        and rows.get("schema_app_version") == APP_VERSION
+    )
 
 
 def backup_sqlite_database(source: Path, backup_dir: Path) -> Path | None:
@@ -1524,6 +1614,12 @@ class StateDB:
                VALUES ('schema_version', ?, ?)
                ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at""",
             (str(SCHEMA_VERSION), utc_text()),
+        )
+        self.conn.execute(
+            """INSERT INTO schema_meta (key, value, updated_at)
+               VALUES ('schema_app_version', ?, ?)
+               ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at""",
+            (APP_VERSION, utc_text()),
         )
         self.conn.commit()
 
@@ -6357,7 +6453,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "migrate":
             state_path = Path(config["state_db"])
             lock_path = Path(config["lock_file"])
-            with process_lock(lock_path, lock_wait_seconds(config)):
+            if not args.backup_dir and schema_is_current(state_path):
+                # Nothing to migrate: do not queue behind the dashboard
+                # snapshot or another lock holder (ExecStartPre fast path).
+                # An explicit --backup-dir (package configure) always takes
+                # the locked path so the pre-migration backup is made.
+                print(json.dumps({
+                    "status": "ok",
+                    "version": APP_VERSION,
+                    "schema_version": SCHEMA_VERSION,
+                    "database": str(state_path),
+                    "backup": None,
+                    "migrated": False,
+                    "reason": "schema-current",
+                }, indent=2, sort_keys=True))
+                return 0
+            with process_lock(
+                lock_path, lock_wait_seconds(config), retry=lock_retry_policy(config)
+            ):
                 backup_path = None
                 if args.backup_dir:
                     backup_path = backup_sqlite_database(state_path, Path(args.backup_dir))
@@ -6378,7 +6491,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             }, indent=2, sort_keys=True))
             return 0
         if args.command == "protection-state-refresh":
-            with process_lock(Path(config["lock_file"]), lock_wait_seconds(config)):
+            with process_lock(
+                Path(config["lock_file"]), lock_wait_seconds(config),
+                retry=lock_retry_policy(config),
+            ):
                 collector = Collector(config)
                 try:
                     payload = collector.publish_effective_protection_state()

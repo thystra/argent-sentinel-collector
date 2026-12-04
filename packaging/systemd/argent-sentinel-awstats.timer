@@ -2,7 +2,7 @@
 Description=Refresh Argent Sentinel AWStats reports hourly
 
 [Timer]
-OnBootSec=5min
+OnActiveSec=5min
 OnUnitActiveSec=1h
 AccuracySec=5min
 RandomizedDelaySec=2min

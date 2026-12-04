@@ -128,9 +128,10 @@ class V0511Revision2Test(unittest.TestCase):
 
     def test_postinst_quiesces_collector_before_migration(self) -> None:
         text = POSTINST.read_text(encoding="utf-8")
-        stop_timer = text.index(
-            "systemctl stop argent-sentinel-collector.timer"
-        )
+        # 0.5.8.2: pause_sentinel_timers (collector, dashboard-snapshot and
+        # report-batch timers) replaced the inline collector-only stop.
+        stop_timer = text.index("\n        pause_sentinel_timers\n")
+        self.assertIn("argent-sentinel-collector.timer", text[: text.index("# END timer-pause helpers")])
         config_migrate = text.index(
             "/usr/sbin/argent-sentinel-config-migrate"
         )
@@ -143,7 +144,7 @@ class V0511Revision2Test(unittest.TestCase):
         self.assertLess(stop_timer, config_migrate)
         self.assertLess(stop_timer, database_migrate)
         self.assertLess(database_migrate, restart_timer)
-        self.assertIn('[ "$WAIT_SECONDS" -lt 30 ]', text)
+        self.assertIn('[ "$WAIT_SECONDS" -lt "$PAUSE_DRAIN_SECONDS" ]', text)
         self.assertIn(
             "dashboard-snapshot.json.pre-v0511",
             text,

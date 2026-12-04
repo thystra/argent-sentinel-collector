@@ -900,9 +900,9 @@ class PolicySplitTest(unittest.TestCase):
 
 class VersionTest(unittest.TestCase):
     def test_release_version(self) -> None:
-        self.assertEqual("0.5.8.1", (ROOT / "VERSION").read_text().strip())
+        self.assertEqual("0.5.8.2", (ROOT / "VERSION").read_text().strip())
         for module in (agent, collector, dashboard, dashboard_snapshot, review_digest):
-            self.assertEqual("0.5.8.1", module.APP_VERSION)
+            self.assertEqual("0.5.8.2", module.APP_VERSION)
 
 
 if __name__ == "__main__":

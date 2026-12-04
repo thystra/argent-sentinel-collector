@@ -109,6 +109,112 @@ archive_legacy_unbound_watchdog() {
     done
 }
 
+# BEGIN timer-pause helpers
+# The collector, dashboard-snapshot and report-batch timers all take the shared
+# collector lock (/run/argent-sentinel/collector.lock). Pause them for the
+# whole configure step so the migrate/protection-state-refresh below cannot
+# lose the lock to a scheduled run, and restore the ones that were active
+# afterwards, including when configuration fails (EXIT trap).
+PAUSED_FILE=/run/argent-sentinel-paused-timers
+PAUSE_TIMERS="argent-sentinel-collector.timer argent-sentinel-dashboard-snapshot.timer argent-sentinel-report-batch.timer"
+PAUSE_DRAIN_SECONDS=120
+PAUSED_TIMERS=
+
+have_systemd() {
+    [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1
+}
+
+service_in_flight() {
+    # A Type=oneshot service stays activating while ExecStart runs.
+    case "$(systemctl show -p ActiveState --value "$1" 2>/dev/null)" in
+        activating|active|reloading|deactivating) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+remember_paused_timer() {
+    # The preinst also records units that only need restoring on unpack abort.
+    case " $PAUSE_TIMERS " in
+        *" $1 "*) ;;
+        *) return 0 ;;
+    esac
+    case " $PAUSED_TIMERS " in
+        *" $1 "*) ;;
+        *) PAUSED_TIMERS="$PAUSED_TIMERS $1" ;;
+    esac
+}
+
+pause_sentinel_timers() {
+    have_systemd || return 0
+    # Timers already stopped by the preinst of this upgrade were active before
+    # it; remember them so they are restored too.
+    if [ -f "$PAUSED_FILE" ]; then
+        while read -r unit; do
+            remember_paused_timer "$unit"
+        done < "$PAUSED_FILE"
+    fi
+    for unit in $PAUSE_TIMERS; do
+        if systemctl is-active --quiet "$unit"; then
+            remember_paused_timer "$unit"
+        fi
+    done
+    : > "$PAUSED_FILE"
+    for unit in $PAUSED_TIMERS; do
+        printf '%s\n' "$unit" >> "$PAUSED_FILE"
+    done
+    # shellcheck disable=SC2086
+    systemctl stop $PAUSE_TIMERS >/dev/null 2>&1 || true
+    # Let an in-flight run finish and release the lock. The collector and the
+    # dashboard snapshot are safe to stop after the drain window; a report
+    # batch may be mid-send, so it is only waited for.
+    WAIT_SECONDS=0
+    while [ "$WAIT_SECONDS" -lt "$PAUSE_DRAIN_SECONDS" ]; do
+        BUSY=0
+        for unit in argent-sentinel-collector.service \
+                    argent-sentinel-dashboard-snapshot.service \
+                    argent-sentinel-report-batch.service; do
+            if service_in_flight "$unit"; then
+                BUSY=1
+            fi
+        done
+        [ "$BUSY" -eq 1 ] || break
+        sleep 1
+        WAIT_SECONDS=$((WAIT_SECONDS + 1))
+    done
+    for unit in argent-sentinel-collector.service \
+                argent-sentinel-dashboard-snapshot.service; do
+        if service_in_flight "$unit"; then
+            echo "$unit still active after ${PAUSE_DRAIN_SECONDS} seconds; stopping it for package configuration."
+            systemctl stop "$unit" >/dev/null 2>&1 || true
+        fi
+    done
+    if service_in_flight argent-sentinel-report-batch.service; then
+        echo "WARNING: argent-sentinel-report-batch.service is still running; configuration will wait for the collector lock." >&2
+    fi
+}
+
+resume_sentinel_timers() {
+    have_systemd || return 0
+    if [ -z "$PAUSED_TIMERS" ] && [ -f "$PAUSED_FILE" ]; then
+        while read -r unit; do
+            remember_paused_timer "$unit"
+        done < "$PAUSED_FILE"
+    fi
+    restore_failed=0
+    for unit in $PAUSED_TIMERS; do
+        if ! systemctl start "$unit" >/dev/null; then
+            restore_failed=1
+        fi
+    done
+    PAUSED_TIMERS=
+    if [ "$restore_failed" -eq 0 ]; then
+        rm -f "$PAUSED_FILE"
+    fi
+}
+# END timer-pause helpers
+
+trap resume_sentinel_timers EXIT
+
 case "$1" in
     configure)
         if ! getent group argent-sentinel-dashboard >/dev/null 2>&1; then
@@ -250,26 +356,11 @@ PY
             echo "Preserved existing $NGINX_LOGROTATE_CONFIG"
         fi
 
-        # Prevent the minute collector from acquiring the shared lock while
-        # package configuration migrates the preserved config and database.
-        if [ -d /run/systemd/system ] &&
-           command -v systemctl >/dev/null 2>&1; then
-            systemctl stop argent-sentinel-collector.timer \
-                >/dev/null 2>&1 || true
-            WAIT_SECONDS=0
-            while systemctl is-active --quiet \
-                      argent-sentinel-collector.service &&
-                  [ "$WAIT_SECONDS" -lt 30 ]; do
-                sleep 1
-                WAIT_SECONDS=$((WAIT_SECONDS + 1))
-            done
-            if systemctl is-active --quiet \
-                 argent-sentinel-collector.service; then
-                echo "Collector still active after 30 seconds; stopping it for package migration."
-                systemctl stop argent-sentinel-collector.service \
-                    >/dev/null 2>&1 || true
-            fi
-        fi
+        # Prevent the scheduled collector, dashboard snapshot and report batch
+        # from taking the shared lock while package configuration migrates the
+        # preserved config and database. They are restored on exit (see the
+        # EXIT trap above), including after a failed configure.
+        pause_sentinel_timers
 
         install -d -o root -g root -m 0700 "$BACKUP"
         /usr/sbin/argent-sentinel-config-migrate \
@@ -339,6 +430,10 @@ PY
             systemctl restart argent-sentinel-review-processor.path                 >/dev/null 2>&1 ||
                 systemctl start argent-sentinel-review-processor.path                     >/dev/null 2>&1 || true
         fi
+        ;;
+    abort-upgrade|abort-remove|abort-deconfigure)
+        # A failed upgrade may have left timers paused by the preinst.
+        resume_sentinel_timers
         ;;
 esac
 

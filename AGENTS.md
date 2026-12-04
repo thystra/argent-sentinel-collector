@@ -136,6 +136,14 @@ After implementation or deployment decisions, review and update:
   commented EOF marker when the format supports comments.
 
 ## Current reporting checkpoint
+- Version 0.5.8.2 (branch `release/0.5.8.2`) fixes the 0.5.8.1 rollout
+  findings: `migrate` returns early, lock-free, when the schema is current;
+  `lock_retry_attempts`/`lock_retry_backoff_seconds` retry the lock for
+  `migrate`, `protection-state-refresh` and report-batch; the server
+  preinst/postinst pause the collector, dashboard-snapshot and report-batch
+  timers and restore them on exit; monotonic timers use `OnActiveSec` so they
+  re-arm after boot (issue #13). Not deployed: needs Alan's review, a merge, a
+  `v0.5.8.2` tag, and a separate deploy OK. Rollback: reinstall `0.5.8.1-1`.
 - Version 0.5.8.1 (branch `release/0.5.8.1`) makes `process_lock()` wait up
   to `lock_wait_seconds` (default 45, range 0–600, `0` = fail-fast) for the
   shared collector lock, fixing intermittent ExecStartPre `migrate` failures

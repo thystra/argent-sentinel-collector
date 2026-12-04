@@ -15,7 +15,7 @@ import subprocess
 import sys
 from typing import Any, Iterable, Mapping, Sequence
 
-APP_VERSION = "0.5.8.1"
+APP_VERSION = "0.5.8.2"
 
 DEFAULTS: dict[str, Any] = {
     "log_globs": [
