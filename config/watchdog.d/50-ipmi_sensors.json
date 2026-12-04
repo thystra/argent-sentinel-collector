@@ -1,0 +1,18 @@
+{
+  "check_chassis": true,
+  "check_sel": true,
+  "command_timeout_seconds": 20,
+  "display_name": "IPMI fans and cooling",
+  "enabled": false,
+  "expected_sensors": [],
+  "id": "ipmi_sensors",
+  "ignore_sensors": [],
+  "interval_seconds": 60,
+  "ipmitool_command": "/usr/bin/ipmitool",
+  "min_rpm": 700,
+  "mode": "observe",
+  "module": "ipmi_sensors",
+  "notification_failure_threshold": 1,
+  "sel_full_percent": 100,
+  "timeout_seconds": 90
+}

@@ -240,6 +240,92 @@ writable, or whose expiry is more than `maintenance_marker_max_hours` (12,
 range 2-72) away is ignored and logged (`details.maintenance_marker`, a note and
 a warning in the journal), so a forgotten marker cannot silence alerts.
 
+### IPMI fans and cooling (`ipmi_sensors`)
+
+Observe-only, packaged disabled (`50-ipmi_sensors.json`), every 60 s. Reads the
+local BMC in-band with `ipmitool` (`/dev/ipmi0`, no BMC password, nothing sent
+over the network). It never writes to the BMC: no SEL clear, thresholds, fan
+mode, power or chassis commands, and no remediation.
+
+Checks, from `ipmitool sdr type Fan`, `ipmitool chassis status` and
+`ipmitool sel info`:
+
+- **page** (email plus emergency recipients): a fan reading `0 RPM` or below
+  `min_rpm` (700, the BMC lower non-critical threshold), a fan whose sensor
+  status is not `ok` (`ns` / `No Reading` counts: an unplugged fan lead looks
+  like that), a name in `expected_sensors` that the BMC does not list, or the
+  chassis `Cooling/Fan Fault` bit set;
+- **email**: the SEL is full (`Overflow: true`, or `Percent Used` at or above
+  `sel_full_percent`, 100). A full SEL silently drops every new event, so a fan
+  failure is never logged. Reported once, not repeated; it clears when the SEL
+  is cleared (a host action that needs a backup and approval);
+- **email**: `ipmitool` missing, `/dev/ipmi0` not accessible, a command that
+  times out or fails, or no fan sensors listed at all. Unavailability never
+  breaks the runner; the alert says that fans are not being watched.
+
+`ignore_sensors` lists fan headers that are intentionally unpopulated (they
+show as `ns` / `No Reading`); everything else not `ok` alerts. Defaults are
+`min_rpm` 700, `sel_full_percent` 100, `check_chassis` / `check_sel` true,
+`command_timeout_seconds` 20, `timeout_seconds` 90. The runner starts a module
+at most every `interval_seconds`, and the whole scheduler skips a minute when
+the previous run is still going, so "every minute" is best effort.
+
+Needs root (the packaged service runs as root) and `ipmitool`; `/dev/ipmi0`
+needs the `ipmi_si` / `ipmi_devintf` modules (present on the BMC hosts, today
+only `nidhoggur`).
+
+### Disk temperature (`disk_temperature`)
+
+Observe-only, packaged disabled (`60-disk_temperature.json`), every 600 s.
+Reads SMART temperatures using an explicit device type on every probe. With
+`devices: []`, discovery uses `smartctl --scan`; `exclude_devices` filters the
+results. Set `device_types` for each path listed explicitly in `devices` and
+for each discovered path reported as `scsi`. The latter may be either a SAS
+disk (`scsi`) or a SATA disk behind an HBA (`sat`). For example, a verified
+SAS path can be configured as `"device_types": {"/dev/sdc": "scsi"}`.
+An untyped or ambiguous path is skipped and reported to administrators.
+
+ATA/SAT probes ask smartctl 7.4 or later to skip SMART reads when a drive is
+asleep or the power-mode check is unsupported. SCSI probes use
+`-n standby`; verify standby behavior on the specific SAS drive and
+controller before configuring a SCSI path. Sleeping or unavailable devices
+keep any previous page open until a fresh reading can confirm recovery.
+No self-test is started. The module reads SCSI/SAS `Current Drive Temperature`,
+ATA attribute 194 (falling back to 190), and NVMe composite `Temperature`.
+
+| level | default | who |
+|---|---|---|
+| email | `warn_celsius` 50 | administrators |
+| page | `page_celsius` 55 | administrators and emergency recipients (SMS) |
+| urgent | `urgent_celsius` 58, **or** within `trip_margin_celsius` (2) of the drive's own `Drive Trip Temperature` (SCSI/SAS), whichever comes first | same, summary starts `URGENT:` |
+
+A level is held until the drive is `clear_hysteresis_celsius` (2) below its
+threshold, so a drive hovering at 55 does not page and recover repeatedly.
+Each drive is announced once per level and episode (key: serial number); a
+second drive crossing a threshold while another is already alerting is
+announced too. The email carries every drive's temperature under `details`.
+The emergency recipients get one `WATCHDOG RECOVERED` message when the last
+page-level condition clears, even if an email-level warning remains.
+
+If `smartctl` is missing or no drive can be read (permissions) the module
+sends one email-level alert instead of failing the runner.
+
+Needs root (the packaged service runs as root) and `smartmontools`. Reading
+SMART attributes is read-only.
+
+### Alert dedupe for sensor modules
+
+Both modules save `runtime.announced` (`condition key -> level`) in their state
+file and return `event: "alert-update"` only when a condition is new or got
+worse; the runner then sends mail even though the overall status is unchanged.
+After a failed alert delivery the next run announces the active conditions again.
+Failed recovery delivery is retried for the recipients still waiting.
+A manual `run --force --no-notify` still records what it saw as announced, so use
+`status` to look without consuming an alert.
+`emergency_clear: true` in a result confirms that the page-level conditions
+have cleared. Unavailable readings do not confirm recovery. Modules without
+this field still use `healthy` to trigger recovery.
+
 ## Commands
 
 ```bash

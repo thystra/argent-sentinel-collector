@@ -1,0 +1,5 @@
+CPU_FAN1         | 41h | ok  | 29.1 | 3600 RPM
+CPU_FAN2         | 42h | cr  | 29.2 | 0 RPM
+SYS_FAN1         | 43h | cr  | 29.3 | 0 RPM
+SYS_FAN2         | 44h | cr  | 29.4 | 0 RPM
+SYS_FAN3         | 45h | ok  | 29.5 | 3300 RPM

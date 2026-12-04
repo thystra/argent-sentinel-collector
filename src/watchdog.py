@@ -284,12 +284,16 @@ def send_state_notifications(
     current_failures = int(state.get("consecutive_failures", 0) or 0)
     threshold_crossed = previous_failures < threshold <= current_failures
 
+    # ``alert-update``: the module already deduplicated per condition and says
+    # something new (or worse) appeared, even though the overall status is
+    # unchanged (see watchdog_runtime.reconcile_alerts).
+    alert_update = event == "alert-update"
     should_admin = bool(state.get("notify_admin")) and (
-        recovered or event == "automatic-recovery" or threshold_crossed or
+        recovered or event == "automatic-recovery" or alert_update or threshold_crossed or
         ((transition or escalation) and current_failures >= threshold)
     )
     should_emergency = bool(state.get("notify_emergency")) and (
-        event == "automatic-recovery" or threshold_crossed or
+        event == "automatic-recovery" or alert_update or threshold_crossed or
         ((transition or escalation) and current_failures >= threshold)
     )
     hostname = _hostname(config)
@@ -316,7 +320,7 @@ def send_state_notifications(
             _emergency_body(hostname, state),
             individual=True,
         )
-    if recovery_recipients and current_status == "healthy":
+    if recovery_recipients and state.get("emergency_clear", current_status == "healthy"):
         deliveries["emergency_recovery"] = _mail(
             config,
             recovery_recipients,
@@ -594,6 +598,8 @@ def run_watchdog(
         ),
         "definition_source": definition.get("_source"),
     }
+    if "emergency_clear" in result:
+        state["emergency_clear"] = bool(result["emergency_clear"])
     state["history"] = _history(previous, state)
     state["emergency_paged"] = bool(previous.get("emergency_paged"))
     if "emergency_recovery_pending" in previous:

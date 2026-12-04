@@ -1,0 +1,20 @@
+{
+  "clear_hysteresis_celsius": 2,
+  "command_timeout_seconds": 20,
+  "device_types": {},
+  "devices": [],
+  "display_name": "Disk temperature",
+  "enabled": false,
+  "exclude_devices": [],
+  "id": "disk_temperature",
+  "interval_seconds": 600,
+  "mode": "observe",
+  "module": "disk_temperature",
+  "notification_failure_threshold": 1,
+  "page_celsius": 55,
+  "smartctl_command": "/usr/sbin/smartctl",
+  "timeout_seconds": 300,
+  "trip_margin_celsius": 2,
+  "urgent_celsius": 58,
+  "warn_celsius": 50
+}

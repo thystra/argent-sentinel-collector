@@ -1,0 +1,35 @@
+smartctl 7.4 2023-08-01 r5530 [x86_64-linux-6.8.0-151-generic] (local build)
+Copyright (C) 2002-23, Bruce Allen, Christian Franke, www.smartmontools.org
+
+=== START OF INFORMATION SECTION ===
+Vendor:               SEAGATE
+Product:              ST16000NM002G
+Revision:             E003
+Compliance:           SPC-5
+User Capacity:        16,000,900,661,248 bytes [16.0 TB]
+Logical block size:   512 bytes
+Physical block size:  4096 bytes
+LU is fully provisioned
+Rotation Rate:        7200 rpm
+Form Factor:          3.5 inches
+Logical Unit id:      0x5000c500cbb9bca7
+Serial number:        ZL2FL80K0000C133AFHT
+Device type:          disk
+Transport protocol:   SAS (SPL-4)
+Local Time is:        Thu Dec  3 16:27:52 2026 EST
+SMART support is:     Available - device has SMART capability.
+SMART support is:     Enabled
+Temperature Warning:  Enabled
+Power mode was:       IDLE BY TIMER
+
+=== START OF READ SMART DATA SECTION ===
+Current Drive Temperature:     44 C
+Drive Trip Temperature:        60 C
+
+Accumulated power on time, hours:minutes 7561:19
+Manufactured in week 15 of year 2021
+Specified cycle count over device lifetime:  50000
+Accumulated start-stop cycles:  177
+Specified load-unload count over device lifetime:  600000
+Accumulated load-unload cycles:  36792
+Elements in grown defect list: 0
