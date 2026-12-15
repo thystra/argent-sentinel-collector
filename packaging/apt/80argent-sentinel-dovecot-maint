@@ -1,0 +1,13 @@
+// /etc/apt/apt.conf.d/80argent-sentinel-dovecot-maint (argent-sentinel-server)
+// Pause Argent Sentinel Dovecot watchdog remediation while apt or
+// unattended-upgrades installs, upgrades or removes a dovecot-* package.
+// pre: writes a 30-minute marker only when a dovecot-* package is in the
+//      transaction (VersionHelper protocol 3 on stdin).
+// post: removes the marker only if this hook created it.
+// Neither can fail apt: a missing helper drains stdin, and errors exit 0.
+// Plain dpkg -i does not run apt hooks; use argent-sentinel-maint by hand.
+DPkg::Pre-Install-Pkgs { "/usr/lib/argent-sentinel/apt-dovecot-maint pre || cat >/dev/null || true"; };
+DPkg::Tools::Options::/usr/lib/argent-sentinel/apt-dovecot-maint "";
+DPkg::Tools::Options::/usr/lib/argent-sentinel/apt-dovecot-maint::Version "3";
+DPkg::Post-Invoke { "if [ -x /usr/lib/argent-sentinel/apt-dovecot-maint ]; then /usr/lib/argent-sentinel/apt-dovecot-maint post </dev/null || true; fi"; };
+// EOF: /etc/apt/apt.conf.d/80argent-sentinel-dovecot-maint

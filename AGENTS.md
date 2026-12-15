@@ -136,7 +136,15 @@ After implementation or deployment decisions, review and update:
   commented EOF marker when the format supports comments.
 
 ## Current reporting checkpoint
-- Version 0.5.8.3 (branch `release/0.5.8.3`) makes packaged timer enablement
+- Version 0.5.8.4 (branch `feat/dovecot-watchdog`) adds the Dovecot IMAP
+  watchdog (packaged disabled, remediate mode: reload then restart after 3
+  failures, 1 per 30 min / 3 per 6 h, SMS on every remediation), the shared
+  maintenance-marker helper, `argent-sentinel-maint`, and the server-package
+  apt hook that sets a 30-minute Dovecot marker for `dovecot-*` changes. Not
+  deployed: needs Alan's review, a merge, a `v0.5.8.4` tag and a separate
+  deploy OK; enable on nidhoggur with `/etc/argent-sentinel/watchdog.d/22-dovecot.json`.
+  Rollback: reinstall `0.5.8.3-1`.
+- Version 0.5.8.3 (tag `v0.5.8.3`) makes packaged timer enablement
   configurable (`timers` in `collector.json` / `agent.json`, PR #17, issue
   #16). Before upgrading nidhoggur, set `timers.nginx-429-export` to `false`
   in `/etc/argent-sentinel/collector.json` or the 429-export timer will be

@@ -1,0 +1,4 @@
+#!/bin/sh
+# packaging/bin/argent-sentinel-maint
+exec /usr/bin/python3 /usr/lib/argent-sentinel/watchdog_maintenance.py "$@"
+# EOF: packaging/bin/argent-sentinel-maint

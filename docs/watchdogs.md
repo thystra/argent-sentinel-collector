@@ -14,6 +14,8 @@ and dashboard publication.
 /usr/lib/argent-sentinel/watchdogs/              package-owned Python module implementations
 /var/lib/argent-sentinel/watchdogs/status/       current machine-readable module state
 /var/lib/argent-sentinel/watchdogs/incidents/    retained pre-recovery evidence
+/var/lib/argent-sentinel/watchdogs/maintenance/  planned-maintenance markers (argent-sentinel-maint)
+/etc/apt/apt.conf.d/80argent-sentinel-dovecot-maint  Dovecot marker around dovecot-* apt changes
 ```
 
 Definitions are merged by `id`: package defaults load first and local files load
@@ -239,6 +241,9 @@ checks. A marker that is expired, malformed, missing a field, group/world
 writable, or whose expiry is more than `maintenance_marker_max_hours` (12,
 range 2-72) away is ignored and logged (`details.maintenance_marker`, a note and
 a warning in the journal), so a forgotten marker cannot silence alerts.
+The marker is judged by the shared helper described in
+[Planned-maintenance markers](#planned-maintenance-markers); its file and the
+12 h default stay specific to this module.
 
 ### IPMI fans and cooling (`ipmi_sensors`)
 
@@ -313,6 +318,117 @@ sends one email-level alert instead of failing the runner.
 Needs root (the packaged service runs as root) and `smartmontools`. Reading
 SMART attributes is read-only.
 
+### Dovecot IMAP (`dovecot`)
+
+Packaged disabled (`70-dovecot.json`), `mode: "remediate"`, every 60 s on the
+common one-minute timer. Enable it with a small local file; the nidhoggur
+example ships as `config/host-local/nidhoggur-22-dovecot.json.example`
+(installed to `/usr/share/argent-sentinel/examples/`) and goes to
+`/etc/argent-sentinel/watchdog.d/22-dovecot.json`:
+
+```json
+{
+  "enabled": true,
+  "id": "dovecot",
+  "mode": "remediate"
+}
+```
+
+Checks. None uses credentials, and every command and socket has a timeout
+(`command_timeout_seconds` 10, `journal_timeout_seconds` 15,
+`greeting_timeout_seconds` 10):
+
+| Check | How | On failure |
+| --- | --- | --- |
+| `service` | `systemctl is-active dovecot.service` | counts toward remediation |
+| `imap_greeting` | implicit-TLS connect to `127.0.0.1:993`, first line must start with `* OK` within 10 s, then close | counts toward remediation |
+| `auth_worker` | at least `auth_worker_min` (1) `dovecot/auth -w` processes in `ps -eo pid=,args=` | counts toward remediation |
+| `auth_timeouts` | new `auth: Error: ... timed out after` lines (`auth_timeout_pattern`) in `journalctl -u dovecot.service` after the saved journal cursor | counts toward remediation |
+| `imap_login_capacity` | `dovecot/imap-login` count against `process_limit` (`imap_login_process_limit`, or `doveconf -h service/imap-login/process_limit`, then `default_process_limit`, cached 1 h); warns at `imap_login_warn_ratio` (80 %) | **warning only**, emailed once per episode, never remediated |
+
+- **TLS choice.** The probe does not verify the certificate (`tls_verify: false`).
+  It connects to loopback by IP, where the public certificate's name can never
+  match, and it tests that Dovecot answers, not who it is. A certificate
+  problem would not be fixed by a reload or restart, so it must not trigger
+  one. Set `tls_verify: true` and `tls_server_name` to the certificate's name to
+  verify it against the system CA store instead.
+- The probe never logs in and never runs `doveadm auth test`: a fake password
+  would trip fail2ban and Sentinel's own mail rules. Each probe leaves one
+  `imap-login: Disconnected: ... (no auth attempts ...)` line from
+  `rip=127.0.0.1` per minute; Sentinel ignores `no auth attempts` and fail2ban
+  ignores loopback by default.
+- **Journal cursor.** The first run only records the journal cursor, so old
+  timeout lines never count. Later runs read only lines after the cursor
+  (`--after-cursor`); if the cursor is rejected (journal rotated or vacuumed)
+  the check reads from the time of the previous run. If `journalctl` itself
+  fails the check is reported as not judged and does not count as a failure.
+- **Auth workers are on demand.** Dovecot starts `auth -w` workers when a
+  passdb/userdb lookup needs one and stops idle ones (`idle_kill`). On a quiet
+  host that can be zero workers; set `service auth-worker { process_min_avail = 1 }`
+  in Dovecot, or `auth_worker_min: 0` to disable the check. For the same reason
+  the re-check after a reload or restart looks only at the service and the
+  greeting; the next regular run checks workers and the journal again.
+
+**Evidence.** On the first failed check of an incident (an incident ends when
+every remediable check passes again) it writes
+`<incident_dir>/dovecot/<stamp>.tar.gz` (0600; default
+`/var/lib/argent-sentinel/watchdogs/incidents/dovecot/`) with `incident.txt`
+(failed checks and journal matches), `ps -eo pid,ppid,stat,etimes,wchan:32,args`,
+`doveadm process status`, `doveadm who`, `ss -tanp`, `ss -s`,
+`systemctl status dovecot.service`, the last `journal_lines` (300) journal lines
+and `/proc/<pid>/stack` of the `dovecot/auth` master and `auth -w` workers.
+Each remediation attempt adds `<stamp>-remediation-<time>.txt` next to the
+archive. Retention follows `retention_days`.
+
+**Remediation (`mode: "remediate"`).** After `failures_before_remediation` (3)
+consecutive failed checks, about three minutes, it runs `doveadm reload`
+(`reload_timeout_seconds` 30), waits `recovery_delay_seconds` (10) and
+re-checks. If that still fails it runs `systemctl restart dovecot.service`
+(`restart_timeout_seconds` 90), waits and re-checks again. Restarts are on from
+the start; there is no observe-first phase (`mode: "observe"` only alerts).
+
+**Rate limit.** At most one attempt (a reload, or reload plus restart) per
+`remediation_min_interval_seconds` (30 min) and `remediation_max_per_window` (3)
+per `remediation_window_seconds` (6 h), kept as attempt times in the module
+state (`runtime.remediations`). Beyond that the module only alerts, as
+CRITICAL, once per incident, with the time the next attempt is allowed; a
+failed attempt counts as that alert. Remediation resumes by itself when the
+limit allows.
+
+**Alerts.**
+
+- Administrators: every remediation (succeeded or failed), the pause under a
+  maintenance marker, a rate-limit alert, the imap-login warning, and the
+  recovery after any of those. Failures that clear before the third check
+  send nothing (`notification_failure_threshold: 3`).
+- Emergency (SMS) recipients: **every remediation**, not only failed ones, plus
+  the rate-limit alert, the 15-minute page under a marker, and the runner's
+  `WATCHDOG RECOVERED` message once the incident clears (after a successful
+  remediation that message follows on the next check).
+- **Admin mail is delivered through Dovecot LMTP.** While Dovecot is down,
+  administrator email queues in Postfix and arrives only after Dovecot is back.
+  SMS (email-to-SMS gateways in `emergency_recipients`, relayed off-host) is
+  the channel that still works during a Dovecot outage, which is why every
+  remediation pages.
+
+**Maintenance marker.** `/var/lib/argent-sentinel/watchdogs/maintenance/dovecot.json`
+(`maintenance_marker_file`), at most `maintenance_marker_max_hours` (6, range
+above 0 to 6). See [Planned-maintenance markers](#planned-maintenance-markers).
+While a valid marker is active only the reload and restart pause. Checks,
+evidence capture and alerts continue, and every alert carries
+`remediation paused by maintenance marker (<reason>, <created_by>, until <time>)`.
+Administrators are told once when the run that would have remediated is
+skipped. If failures continue for more than `maintenance_page_after_seconds`
+(15 min) under the marker the emergency recipients are paged once anyway.
+When the marker expires or is cleared, normal remediation and the rate limits
+resume on the next check.
+
+The watchdog's systemd unit and sandbox are unchanged: incidents and state are
+under `/var/lib/argent-sentinel/watchdogs` (writable), `doveadm reload`
+signals the Dovecot master, `systemctl restart` goes over D-Bus like the
+Unbound restart, and the probe, `ps`, `ss`, `journalctl`, `doveconf` and
+`/proc/<pid>/stack` only read.
+
 ### Alert dedupe for sensor modules
 
 Both modules save `runtime.announced` (`condition key -> level`) in their state
@@ -325,6 +441,108 @@ A manual `run --force --no-notify` still records what it saw as announced, so us
 `emergency_clear: true` in a result confirms that the page-level conditions
 have cleared. Unavailable readings do not confirm recovery. Modules without
 this field still use `healthy` to trigger recovery.
+
+## Planned-maintenance markers
+
+Markers are judged by one shared helper (`src/watchdog_maintenance.py`, also
+used by `zfs_replication` with its own file and limits). A marker is JSON:
+
+```json
+{
+  "reason": "dovecot 2.4 upgrade",
+  "created_by": "alan",
+  "created_at": 1797000000,
+  "expires_at": 1797003600
+}
+```
+
+`expires_at` is epoch seconds or an ISO time with offset; `reason` (up to 300
+characters) and `created_by` (up to 100) are required. A marker is **ignored**,
+with a WARNING in the journal, when it is expired, invalid (not JSON, missing
+field, bad time), group- or world-writable, or longer than the module's
+`maintenance_marker_max_hours` (counted from `created_at` and from now).
+The status file shows the marker either way under
+`details.maintenance_marker` (`status` `active` / `expired` / `invalid` /
+`too_long` / `absent`, `reason`, `created_by`, `until`, and `ignored` with
+`ignored_reason`), and the same without the file path in `public_details` for
+the dashboard; the summary line used by the daily report says when a marker is
+active or ignored.
+
+### argent-sentinel-maint
+
+```bash
+sudo argent-sentinel-maint dovecot --for 30m --reason "dovecot config change"
+sudo argent-sentinel-maint dovecot --show
+sudo argent-sentinel-maint dovecot --clear
+```
+
+`--for` takes `30m`, `1h`, `1h30m`, `90s` or plain minutes; the default is 1 h and
+anything over the watchdog's `maintenance_marker_max_hours` is refused.
+`--by` overrides `created_by` (default `$SUDO_USER`). The command reads
+`/etc/argent-sentinel/watchdog.json` to find the watchdog's marker file and
+limit (default `/var/lib/argent-sentinel/watchdogs/maintenance/<id>.json`,
+6 h) and writes it atomically, root-owned `0644` in a `0755` directory, never
+group- or world-writable.
+
+### Dovecot apt hook
+
+The server package ships `/etc/apt/apt.conf.d/80argent-sentinel-dovecot-maint`
+(a conffile) and the helper `/usr/lib/argent-sentinel/apt-dovecot-maint`:
+
+- `DPkg::Pre-Install-Pkgs` runs `apt-dovecot-maint pre` with
+  `DPkg::Tools::Options::/usr/lib/argent-sentinel/apt-dovecot-maint::Version "3"`,
+  so the helper reads apt's VersionHelper protocol 3 on stdin (one line per
+  package: name, old version, arch, multi-arch, `<`/`>`/`=`, new version, arch,
+  multi-arch, then a `.deb` path, `**CONFIGURE**` or `**REMOVE**`). Only when a
+  `dovecot-*` package is installed, upgraded, reinstalled, downgraded or
+  removed does it write a 30-minute Dovecot marker. An active marker set by
+  someone else is left alone.
+- `created_by` is `unattended-upgrades` when an ancestor process (walked through
+  `/proc/<pid>/stat` and `/proc/<pid>/cmdline`) is `unattended-upgrade`, and `apt`
+  otherwise. The environment is not used: unattended-upgrades sets nothing
+  that apt, aptitude or a manual run could not also have.
+- `DPkg::Post-Invoke` runs `apt-dovecot-maint post` after the dpkg run and
+  removes the marker **only** if this hook wrote it (`created_by` `apt` or
+  `unattended-upgrades` and `"hook": "apt-dovecot-maint"`). A marker set by
+  hand with `argent-sentinel-maint` stays.
+- It works the same for `apt upgrade`, `apt-get dist-upgrade`, `apt install`
+  and unattended-upgrades, which all run dpkg through apt's `DPkg` hooks. With
+  unattended-upgrades' minimal steps, each step runs its own pre and post.
+- It never makes apt fail: the helper drains stdin, logs errors to the journal
+  (`journalctl -t argent-sentinel-maint`) and exits 0, and the apt.conf lines end
+  in `|| cat >/dev/null || true` (pre) and `[ -x ... ]` / `|| true` (post) so a
+  removed or broken helper is harmless.
+- **Interrupted apt:** Post-Invoke does not run, and the marker expires on its
+  30-minute TTL; remediation then resumes on its own.
+- **Plain `dpkg -i` runs no apt hooks.** Then the fallback is the normal
+  3-failure (about 3-minute) trigger, or set the marker by hand first with
+  `argent-sentinel-maint dovecot --for 30m --reason ...`.
+
+Verification on nidhoggur after installing 0.5.8.4:
+
+```bash
+# (a) manual apt. In a second terminal:
+watch -n1 'cat /var/lib/argent-sentinel/watchdogs/maintenance/dovecot.json 2>/dev/null || echo no marker'
+# then:
+sudo apt-get install --reinstall dovecot-core
+journalctl -t argent-sentinel-maint --since -10min   # "set for 30 min by apt: dovecot-core", then "cleared"
+
+# (b) unattended-upgrades loads the hook configuration
+apt-config dump | grep apt-dovecot-maint
+sudo unattended-upgrade --dry-run -d 2>&1 | grep -iE 'dovecot|apt-dovecot-maint'
+#     For an end-to-end check, let unattended-upgrades install a pending
+#     dovecot-* security update (or reinstall one through it) and look for
+#     "set for 30 min by unattended-upgrades" in journalctl -t argent-sentinel-maint.
+
+# (c) interrupted apt: apt blocks Ctrl-C while dpkg runs, so simulate an
+#     interrupted transaction by running only the pre half of the hook:
+printf 'VERSION 3\n\ndovecot-core 1:2.3 amd64 same = 1:2.3 amd64 same /var/cache/apt/archives/dovecot-core_1%%3a2.3_amd64.deb\n' |
+  sudo /usr/lib/argent-sentinel/apt-dovecot-maint pre
+sudo argent-sentinel-maint dovecot --show   # active, created_by apt, until about +30 min
+#     Do not run "post". After 30 min --show and the watchdog status report
+#     maintenance_marker.status "expired" (ignored) and remediation is live
+#     again; remove the stale file with: sudo argent-sentinel-maint dovecot --clear
+```
 
 ## Commands
 
@@ -340,6 +558,8 @@ sudo argent-sentinel-watchdog \
 sudo argent-sentinel-watchdog \
   --config /etc/argent-sentinel/watchdog.json \
   status --json
+
+sudo argent-sentinel-maint dovecot --for 30m --reason "planned change"
 ```
 
 The package timer runs the scheduler every minute. Each definition supplies its

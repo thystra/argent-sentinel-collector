@@ -3,7 +3,7 @@
 Argent Sentinel is a self-hosted security event collector, correlation engine,
 CrowdSec decision bridge, and guarded abuse-reporting system.
 
-Version 0.5.8.3 combines authenticated event transport, central policy,
+Version 0.5.8.4 combines authenticated event transport, central policy,
 a read-only dashboard, and per-site traffic analytics:
 
 ```text
@@ -97,6 +97,13 @@ while service state, target-scoped zombies, queues, and application
 probes remain active on that check. Event-mechanism verification runs only when
 an operator explicitly requires a mechanism; an omitted, `auto`, or `any`
 expectation skips the sandbox-incompatible PHP-FPM configuration command.
+
+Version 0.5.8.4 adds a Dovecot IMAP watchdog (packaged disabled; service,
+TLS greeting, auth workers, auth timeouts, imap-login capacity; reload then
+restart after three failures, rate limited) and shared planned-maintenance
+markers: `argent-sentinel-maint <watchdog> --for 30m --reason ...` pauses
+remediation, and an apt hook sets a 30-minute Dovecot marker whenever a
+`dovecot-*` package changes.
 
 Configure administrative and emergency recipients separately in
 `/etc/argent-sentinel/watchdog.json`. Emergency recipients may include

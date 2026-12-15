@@ -24,10 +24,10 @@ from watchdogs import php_fpm, unbound  # noqa: E402
 
 class V0550Test(unittest.TestCase):
     def test_release_version(self) -> None:
-        self.assertEqual("0.5.8.3", (ROOT / "VERSION").read_text().strip())
-        self.assertEqual("0.5.8.3", watchdog.APP_VERSION)
-        self.assertEqual("0.5.8.3", dashboard.APP_VERSION)
-        self.assertEqual("0.5.8.3", dashboard_snapshot.APP_VERSION)
+        self.assertEqual("0.5.8.4", (ROOT / "VERSION").read_text().strip())
+        self.assertEqual("0.5.8.4", watchdog.APP_VERSION)
+        self.assertEqual("0.5.8.4", dashboard.APP_VERSION)
+        self.assertEqual("0.5.8.4", dashboard_snapshot.APP_VERSION)
 
     def test_packaged_watchdog_assets_exist(self) -> None:
         required = (

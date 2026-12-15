@@ -1,6 +1,76 @@
-## 0.5.8.3 (unreleased — configurable timer enablement)
+## 0.5.8.4 (unreleased — Dovecot watchdog, shared maintenance markers)
 
-PR #17, fixing issue #16. Not tagged, released or deployed.
+Not tagged, released or deployed. Approved for build by Alan on 15 Dec 2026
+(9:03 AM ET), with the maintenance-marker and apt-hook design.
+
+### Feature: Dovecot IMAP watchdog (`dovecot`)
+
+- New module `src/watchdogs/dovecot.py` and packaged `config/watchdog.d/70-dovecot.json`,
+  shipped **disabled**, `mode: "remediate"`, 60 s interval. The nidhoggur enable
+  file example is `config/host-local/nidhoggur-22-dovecot.json.example` (copy to
+  `/etc/argent-sentinel/watchdog.d/22-dovecot.json`).
+- Checks without credentials, each bounded by a timeout: `dovecot.service`
+  active; implicit-TLS `* OK` greeting from `127.0.0.1:993` within 10 s
+  (certificate not verified on loopback by default, `tls_verify` to change);
+  at least one `dovecot/auth -w` worker; no new
+  `auth: Error: ... timed out after` journal lines since the saved cursor;
+  imap-login count against `process_limit` as a warning only. No login and
+  no `doveadm auth test`.
+- First failure of an incident captures `incidents/dovecot/<stamp>.tar.gz`:
+  ps, `doveadm process status`, `doveadm who`, ss, `systemctl status`, the
+  journal tail and `/proc/<auth pid>/stack`.
+- Remediate mode: after 3 consecutive failed checks, `doveadm reload` and
+  re-check, then `systemctl restart dovecot` and re-check. At most one attempt
+  per 30 min and 3 per 6 h (module state); beyond that a CRITICAL alert only.
+- Alerts: administrators on every remediation and on recovery; emergency (SMS)
+  recipients on every remediation too. Admin mail is delivered through Dovecot
+  LMTP, so SMS is the channel that works while Dovecot is down.
+- The watchdog systemd unit and sandbox are unchanged.
+
+### Feature: shared planned-maintenance markers
+
+- `assess_marker` / `load_marker` moved from `zfs_replication` into
+  `src/watchdog_maintenance.py`; ZFS behaviour, file and 12 h default are
+  unchanged (its tests pass unmodified).
+- Dovecot marker `/var/lib/argent-sentinel/watchdogs/maintenance/dovecot.json`
+  (`reason`, `created_by`, `expires_at`), `maintenance_marker_max_hours` 6.
+  Expired, invalid, group/world-writable or over-long markers are ignored with
+  a journal WARNING. Active and ignored markers (with the reason) appear in the
+  status `details.maintenance_marker` / `public_details` for the dashboard and
+  in the summary used by the daily report.
+- While a valid marker is active only the reload and restart pause; checks,
+  evidence and alerts continue, alerts say
+  `remediation paused by maintenance marker (reason, by, until)`, and a
+  failure lasting more than 15 min still pages SMS. Remediation and rate
+  limits resume when the marker expires or is cleared.
+- New `argent-sentinel-maint <watchdog> --for <dur> --reason <text>` /
+  `--clear` / `--show` (`/usr/sbin`, common package); default 1 h, refuses more
+  than the watchdog's maximum, writes `0644` atomically.
+- New apt hook in the server package: `/etc/apt/apt.conf.d/80argent-sentinel-dovecot-maint`
+  (conffile; the package build now writes `DEBIAN/conffiles` for files under
+  `/etc`) and `/usr/lib/argent-sentinel/apt-dovecot-maint`. `DPkg::Pre-Install-Pkgs`
+  with VersionHelper protocol 3 sets a 30-minute marker only when a `dovecot-*`
+  package is installed, upgraded or removed (`created_by` `unattended-upgrades`
+  or `apt`, from the process ancestry); `DPkg::Post-Invoke` removes it only if
+  the hook created it. It always exits 0 and logs to the journal
+  (`argent-sentinel-maint` tag). An interrupted apt leaves the marker to expire
+  on its TTL; plain `dpkg -i` runs no hooks (fall back to the 3-failure trigger
+  or set the marker by hand). See `docs/watchdogs.md` for verification steps.
+- The server postinst also creates `/var/lib/argent-sentinel/watchdogs/maintenance`.
+
+### Rollback
+
+- Reinstall `0.5.8.3-1` (all four packages in one APT transaction on
+  nidhoggur; `common` and `agent` on hermod). dpkg keeps
+  `/etc/apt/apt.conf.d/80argent-sentinel-dovecot-maint` as an obsolete
+  conffile after the downgrade; without the helper it only drains stdin and
+  does nothing, and it can be deleted by hand. A marker file left in
+  `/var/lib/argent-sentinel/watchdogs/maintenance/` is harmless.
+
+## 0.5.8.3 (configurable timer enablement)
+
+Released as tag `v0.5.8.3` at `e1fb336a66d8060a7264dc6baa076551c40ad58c`
+(3 Dec 2026). PR #17, fixing issue #16.
 
 ### Feature: configure packaged systemd timers from Sentinel settings
 

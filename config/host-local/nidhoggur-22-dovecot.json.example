@@ -1,0 +1,5 @@
+{
+  "enabled": true,
+  "id": "dovecot",
+  "mode": "remediate"
+}

@@ -1,0 +1,7 @@
+#!/bin/sh
+# packaging/bin/argent-sentinel-apt-dovecot-maint
+# Installed as /usr/lib/argent-sentinel/apt-dovecot-maint; see
+# packaging/apt/80argent-sentinel-dovecot-maint. Never fails apt: the apt.conf
+# lines drain stdin and ignore the exit status if this cannot run.
+exec /usr/bin/python3 /usr/lib/argent-sentinel/apt_dovecot_maint.py "$@"
+# EOF: packaging/bin/argent-sentinel-apt-dovecot-maint
