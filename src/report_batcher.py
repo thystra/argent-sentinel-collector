@@ -29,6 +29,7 @@ from collector import (
     lock_retry_policy,
     lock_wait_seconds,
     process_lock,
+    sendmail_argv,
     utc_now,
 )
 
@@ -695,7 +696,7 @@ def send_batch(
             )
     try:
         result = subprocess.run(
-            [str(settings["sendmail_path"]), "-t", "-oi"],
+            sendmail_argv(settings["sendmail_path"], settings.get("from")),
             input=message.as_bytes(),
             capture_output=True,
             timeout=int(settings["send_timeout_seconds"]),

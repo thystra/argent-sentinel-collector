@@ -29,11 +29,11 @@ reproducible by setting `SOURCE_DATE_EPOCH`.
 On `fafnir`, start in a clean checkout of the verified, signed release tag.
 Use an empty output directory so every published package and the checksum
 file come from the same build. Record the tag's commit SHA with the release
-notes. For 0.5.8.4, build Debian revision `1`.
+notes. For 0.5.8.5, build Debian revision `1`.
 
 ```bash
-git verify-tag v0.5.8.4 &&
-  test "$(git rev-parse HEAD)" = "$(git rev-parse 'v0.5.8.4^{commit}')" &&
+git verify-tag v0.5.8.5 &&
+  test "$(git rev-parse HEAD)" = "$(git rev-parse 'v0.5.8.5^{commit}')" &&
   test -z "$(git status --porcelain)" &&
   release_dir=$(mktemp -d) &&
   (umask 022 && ./scripts/build-debs.sh --revision 1 --output-dir "$release_dir") &&
@@ -124,7 +124,7 @@ and active states. Use `--role server` or `--role agent` before the command
 to target one package on a combined host. `--timer nginx-429-export` limits
 an operation to that timer.
 
-## Roll out 0.5.8.4 on nidhoggur and hermod
+## Roll out 0.5.8.5 on nidhoggur and hermod
 
 **Hard prerequisite:** before unpack or configure on `nidhoggur`, merge
 `"timers": { "nginx-429-export": false }` into the existing
@@ -147,10 +147,10 @@ On `nidhoggur`, run from the staged release directory. Supply all four
 packages together to keep the exact-version dependencies satisfied.
 
 ```bash
-set -- ./argent-sentinel-common_0.5.8.4-1_all.deb \
-  ./argent-sentinel-agent_0.5.8.4-1_all.deb \
-  ./argent-sentinel-server_0.5.8.4-1_all.deb \
-  ./argent-sentinel_0.5.8.4-1_all.deb
+set -- ./argent-sentinel-common_0.5.8.5-1_all.deb \
+  ./argent-sentinel-agent_0.5.8.5-1_all.deb \
+  ./argent-sentinel-server_0.5.8.5-1_all.deb \
+  ./argent-sentinel_0.5.8.5-1_all.deb
 sha256sum --strict --check SHA256SUMS &&
   sudo apt-get --no-remove install "$@" &&
   dpkg-query -W argent-sentinel-common argent-sentinel-agent \
@@ -160,7 +160,7 @@ sha256sum --strict --check SHA256SUMS &&
   systemctl is-enabled argent-sentinel-nginx-429-export.timer
 ```
 
-Confirm the four package versions are `0.5.8.4-1`, that
+Confirm the four package versions are `0.5.8.5-1`, that
 `apt-config dump | grep apt-dovecot-maint` shows the Dovecot apt hook, and that
 `argent-sentinel-nginx-429-export.timer` is `disabled`. Observe a scheduled
 collector cycle and the next scheduled report batch. Check the collector's
@@ -180,16 +180,16 @@ packages together.
 ```bash
 sha256sum --strict --check SHA256SUMS &&
   sudo apt-get --no-remove install \
-    ./argent-sentinel-common_0.5.8.4-1_all.deb \
-    ./argent-sentinel-agent_0.5.8.4-1_all.deb &&
+    ./argent-sentinel-common_0.5.8.5-1_all.deb \
+    ./argent-sentinel-agent_0.5.8.5-1_all.deb &&
   dpkg-query -W argent-sentinel-common argent-sentinel-agent &&
   systemctl is-active argent-sentinel-agent.timer
 ```
 
-Confirm both package versions are `0.5.8.4-1` and verify a successful agent
-submission on the next scheduled run. Keep the verified `0.5.8.3-1` packages
+Confirm both package versions are `0.5.8.5-1` and verify a successful agent
+submission on the next scheduled run. Keep the verified `0.5.8.4-1` packages
 available. For a package rollback, use the same host-specific package sets at
-`0.5.8.3-1` in one APT transaction per host.
+`0.5.8.4-1` in one APT transaction per host.
 
 The server package pauses the collector, dashboard-snapshot and report-batch
 timers while it configures. Running oneshot jobs get a drain period before

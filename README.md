@@ -3,7 +3,7 @@
 Argent Sentinel is a self-hosted security event collector, correlation engine,
 CrowdSec decision bridge, and guarded abuse-reporting system.
 
-Version 0.5.8.4 combines authenticated event transport, central policy,
+Version 0.5.8.5 combines authenticated event transport, central policy,
 a read-only dashboard, and per-site traffic analytics:
 
 ```text
@@ -97,6 +97,10 @@ while service state, target-scoped zombies, queues, and application
 probes remain active on that check. Event-mechanism verification runs only when
 an operator explicitly requires a mechanism; an omitted, `auto`, or `any`
 expectation skips the sandbox-incompatible PHP-FPM configuration command.
+
+Version 0.5.8.5 sets the envelope sender of abuse reports to
+`abuse_reporting.from` (`sendmail -f`), so bounces return to that address
+instead of the invoking user.
 
 Version 0.5.8.4 adds a Dovecot IMAP watchdog (packaged disabled; service,
 TLS greeting, auth workers, auth timeouts, imap-login capacity; reload then

@@ -136,6 +136,11 @@ After implementation or deployment decisions, review and update:
   commented EOF marker when the format supports comments.
 
 ## Current reporting checkpoint
+- Version 0.5.8.5 (branch `fix/abuse-report-envelope-sender`) makes the three
+  abuse-report sendmail calls pass `-f <abuse_reporting.from>` when `from` is a
+  single valid address, so bounces go there instead of root (rewritten to
+  postmaster by Postfix). Invalid `from` keeps the old argv and logs a warning.
+  Not merged, tagged or deployed. Rollback: reinstall `0.5.8.4-1`.
 - Version 0.5.8.4 (branch `feat/dovecot-watchdog`) adds the Dovecot IMAP
   watchdog (packaged disabled, remediate mode: reload then restart after 3
   failures, 1 per 30 min / 3 per 6 h, SMS on every remediation), the shared
