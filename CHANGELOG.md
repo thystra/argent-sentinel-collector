@@ -1,6 +1,7 @@
-## 0.5.8.4 (unreleased — Dovecot watchdog, shared maintenance markers)
+## 0.5.8.4 (Dovecot watchdog, shared maintenance markers)
 
-Not tagged, released or deployed. Approved for build by Alan on 15 Dec 2026
+Released as tag `v0.5.8.4` at `830d7b98a67be3a8c6fd8e6002c3d821bf2ab81a`
+(15 Dec 2026). PR #19. Approved for build by Alan on 15 Dec 2026
 (9:03 AM ET), with the maintenance-marker and apt-hook design.
 
 ### Feature: Dovecot IMAP watchdog (`dovecot`)
