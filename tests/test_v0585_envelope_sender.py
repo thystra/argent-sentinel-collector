@@ -36,6 +36,7 @@ import sys  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "src"))
 report_batcher = load("argent_report_batcher_v0585", ROOT / "src/report_batcher.py")
+review_digest = load("argent_review_digest_v0585", ROOT / "src/review_digest.py")
 
 UTC = dt.timezone.utc
 FIXED_NOW = dt.datetime(2026, 12, 15, 16, 0, 0, tzinfo=UTC)
@@ -246,6 +247,48 @@ for _site in SITES:
     setattr(CallSiteTestCase, f"test_{_site}_from_empty", make_test(_site, "", LEGACY))
     setattr(CallSiteTestCase, f"test_{_site}_from_spaces", make_test(_site, "abuse mail@argentwolf.org", LEGACY))
     setattr(CallSiteTestCase, f"test_{_site}_from_newline", make_test(_site, FROM + "\n", LEGACY))
+
+
+class DigestTests(unittest.TestCase):
+    """Daily review digest uses the same helper and semantics."""
+
+    def argv_for(self, value, expect_warning):
+        reporting = {"sendmail_path": SENDMAIL, "from": None if value is UNSET else value}
+        config = {
+            "daily_review": {"recipient": "postmaster@argentwolf.org"},
+            "abuse_reporting": reporting,
+        }
+        with mock.patch.object(
+            review_digest.subprocess, "run", return_value=CompletedSendmail()
+        ) as sendmail:
+            if expect_warning:
+                with self.assertLogs(collector_module.LOG, level="WARNING"):
+                    review_digest.send_digest(config, "digest body\n")
+            else:
+                review_digest.send_digest(config, "digest body\n")
+        sendmail.assert_called_once()
+        self.assertFalse(sendmail.call_args.kwargs.get("shell", False))
+        return list(sendmail.call_args.args[0])
+
+    def test_digest_from_valid(self) -> None:
+        self.assertEqual(WITH_FROM, self.argv_for(FROM, False))
+
+    def test_digest_from_null(self) -> None:
+        self.assertEqual(LEGACY, self.argv_for(UNSET, False))
+
+    def test_digest_from_invalid_empty(self) -> None:
+        self.assertEqual(LEGACY, self.argv_for("", True))
+
+    def test_digest_from_invalid_spaces(self) -> None:
+        self.assertEqual(LEGACY, self.argv_for("abuse mail@argentwolf.org", True))
+
+    def test_digest_from_invalid_newline(self) -> None:
+        self.assertEqual(LEGACY, self.argv_for(FROM + "\n", True))
+
+    def test_digest_uses_shared_helper(self) -> None:
+        src = (ROOT / "src/review_digest.py").read_text()
+        self.assertIn('collector.sendmail_argv(sendmail, reporting.get("from"))', src)
+        self.assertNotIn('[sendmail, "-t", "-oi"]', src)
 
 
 class SourceTests(unittest.TestCase):

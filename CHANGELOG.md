@@ -23,8 +23,10 @@ Not tagged, released or deployed. Approved for drafting by Alan on 15 Dec 2026
 - When `from` is missing or `null` the old argv is kept unchanged.
   When it is set but invalid (including empty) the old argv is kept and a
   WARNING is logged. The `From` header is unchanged.
-- The daily review digest (`src/review_digest.py`) and watchdog
-  notifications (`/usr/bin/mail`) are unchanged.
+- The daily review digest (`src/review_digest.py`, `send_digest`) now builds
+  its sendmail argv with the same `sendmail_argv` helper and
+  `abuse_reporting.from`, with the same valid, unset and invalid behaviour.
+- Watchdog notifications (`/usr/bin/mail`) are unchanged.
 
 ### Rollback
 

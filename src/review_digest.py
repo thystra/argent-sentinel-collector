@@ -451,7 +451,7 @@ def send_digest(config: Mapping[str, Any], body: str) -> str:
     message.set_content(body)
     sendmail = str(review.get("sendmail_path") or reporting.get("sendmail_path") or "/usr/sbin/sendmail")
     result = subprocess.run(
-        [sendmail, "-t", "-oi"],
+        collector.sendmail_argv(sendmail, reporting.get("from")),
         input=message.as_bytes(),
         capture_output=True,
         timeout=int(review.get("send_timeout_seconds", 30)),
