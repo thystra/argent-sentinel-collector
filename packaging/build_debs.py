@@ -116,6 +116,8 @@ def make_common(root: Path, version: str) -> dict[str, str]:
         ("awstats_manager.py", "awstats_manager.py"),
         ("watchdog.py", "watchdog.py"),
         ("watchdog_runtime.py", "watchdog_runtime.py"),
+        ("watchdog_maintenance.py", "watchdog_maintenance.py"),
+        ("apt_dovecot_maint.py", "apt_dovecot_maint.py"),
         ("timer_policy.py", "timer_policy.py"),
     ):
         install_file(ROOT / "src" / source, root / "usr/lib/argent-sentinel" / target, 0o755)
@@ -149,6 +151,7 @@ def make_common(root: Path, version: str) -> dict[str, str]:
         ("argent-sentinel-review-processor", "usr/sbin/argent-sentinel-review-processor"),
         ("argent-sentinel-awstats", "usr/sbin/argent-sentinel-awstats"),
         ("argent-sentinel-watchdog", "usr/sbin/argent-sentinel-watchdog"),
+        ("argent-sentinel-maint", "usr/sbin/argent-sentinel-maint"),
         ("argent-sentinel-timers", "usr/sbin/argent-sentinel-timers"),
         (
             "argent-sentinel-config-migrate",
@@ -163,6 +166,8 @@ def make_common(root: Path, version: str) -> dict[str, str]:
             definition,
             root / "usr/lib/argent-sentinel/watchdog.d" / definition.name,
         )
+    for example in sorted((ROOT / "config" / "host-local").glob("*.json.example")):
+        install_file(example, root / "usr/share/argent-sentinel/examples" / example.name)
     install_file(ROOT / "VERSION", root / "usr/share/argent-sentinel/VERSION")
     docs = [ROOT / "README.md", ROOT / "CHANGELOG.md", ROOT / "ARCHITECTURE.md", ROOT / "TODO.md", ROOT / "AGENTS.md", ROOT / "AGENTS-PROFILE.md", ROOT / "docs-abuse-context.md", ROOT / "docs/debian-packaging.md"]
     docs.extend(sorted((ROOT / "docs").glob("*.md")))
@@ -226,6 +231,16 @@ def make_server(root: Path, version: str) -> dict[str, str]:
             ROOT / "packaging/systemd" / unit,
             root / "usr/lib/systemd/system" / unit,
         )
+    # Dovecot maintenance marker around dovecot-* package changes (conffile).
+    install_file(
+        ROOT / "packaging/apt/80argent-sentinel-dovecot-maint",
+        root / "etc/apt/apt.conf.d/80argent-sentinel-dovecot-maint",
+    )
+    install_file(
+        ROOT / "packaging/bin/argent-sentinel-apt-dovecot-maint",
+        root / "usr/lib/argent-sentinel/apt-dovecot-maint",
+        0o755,
+    )
     install_file(
         ROOT / "packaging/logrotate/argent-sentinel-nginx",
         root / "usr/share/argent-sentinel/argent-sentinel-nginx.logrotate",
@@ -320,6 +335,11 @@ def build_package(package: str, full_version: str, output_dir: Path, work_dir: P
             0o644 if name == "templates" else 0o755,
         )
     write_file(debian / "md5sums", md5sums(root))
+    etc = root / "etc"
+    if etc.is_dir():
+        conffiles = sorted("/" + str(path.relative_to(root)) for path in etc.rglob("*") if path.is_file())
+        if conffiles:
+            write_file(debian / "conffiles", "\n".join(conffiles) + "\n")
     control = control_text(
         package,
         full_version,
@@ -344,8 +364,8 @@ def main() -> int:
     if shutil.which("dpkg-deb") is None:
         parser.error("dpkg-deb is required (install dpkg-dev/build-essential)")
     upstream = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-    if upstream != "0.5.8.3":
-        parser.error(f"VERSION must be 0.5.8.3, found {upstream!r}")
+    if upstream != "0.5.8.4":
+        parser.error(f"VERSION must be 0.5.8.4, found {upstream!r}")
     if not args.revision.isdigit() or int(args.revision) < 1:
         parser.error("--revision must be a positive integer")
     full_version = f"{upstream}-{args.revision}"
@@ -353,7 +373,7 @@ def main() -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     if not args.skip_tests:
-        for source in ("collector.py", "report_batcher.py", "reporting_view.py", "review_queue.py", "review_processor.py", "wordpress_sites.py", "agent.py", "local_protection.py", "ban_sync.py", "server_api.py", "fail2ban_export.py", "review_digest.py", "nginx_429_export.py", "dashboard.py", "dashboard_snapshot.py", "awstats_manager.py", "watchdog.py", "watchdog_runtime.py", "watchdogs/__init__.py", "watchdogs/unbound.py", "watchdogs/php_fpm.py", "watchdogs/ban_sync_lag.py", "watchdogs/zfs_replication.py", "watchdogs/ipmi_sensors.py", "watchdogs/disk_temperature.py"):
+        for source in ("collector.py", "report_batcher.py", "reporting_view.py", "review_queue.py", "review_processor.py", "wordpress_sites.py", "agent.py", "local_protection.py", "ban_sync.py", "server_api.py", "fail2ban_export.py", "review_digest.py", "nginx_429_export.py", "dashboard.py", "dashboard_snapshot.py", "awstats_manager.py", "watchdog.py", "watchdog_runtime.py", "watchdog_maintenance.py", "apt_dovecot_maint.py", "watchdogs/__init__.py", "watchdogs/unbound.py", "watchdogs/php_fpm.py", "watchdogs/ban_sync_lag.py", "watchdogs/zfs_replication.py", "watchdogs/ipmi_sensors.py", "watchdogs/disk_temperature.py", "watchdogs/dovecot.py"):
             run(sys.executable, "-m", "py_compile", str(ROOT / "src" / source))
         for test in ("test_collector.py", "test_reporting_guardrails.py", "test_network_context.py", "test_v040.py", "test_v041.py", "test_v042.py", "test_v043.py", "test_v044.py", "test_v045.py", "test_v046.py", "test_v047.py", "test_v048.py", "test_v049.py", "test_v0410.py", "test_v050.py", "test_v0501.py", "test_v0502.py", "test_v0503.py", "test_v0504.py", "test_v0505.py", "test_v0510.py", "test_v0511.py", "test_v0511_revision2.py", "test_v0520.py", "test_v0521.py", "test_v0530.py", "test_v0531.py", "test_v0540.py", "test_v0550.py", "test_v0551.py", "test_v0560.py", "test_v0560_mail_slowburn.py", "test_v0560_registration_abuse.py", "test_v0560_dashboard_registration.py", "test_v0580_ban_sync.py", "test_packaging.py"):
             run(sys.executable, str(ROOT / "tests" / test), cwd=ROOT)

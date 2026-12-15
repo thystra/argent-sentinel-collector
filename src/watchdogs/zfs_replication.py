@@ -35,6 +35,9 @@ import re
 import time
 from typing import Any, Iterable, Mapping
 
+from watchdog_maintenance import assess_marker as shared_assess_marker
+from watchdog_maintenance import load_marker as shared_load_marker
+from watchdog_maintenance import parse_time
 from watchdog_runtime import command_ok, run_command
 
 EVENTS = {"attempt", "success", "failure", "skip"}
@@ -148,87 +151,15 @@ def is_excluded(name: str, patterns: Iterable[str]) -> bool:
     return False
 
 
-def _parse_time(value: Any) -> float | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    if isinstance(value, str) and value.strip():
-        text = value.strip()
-        try:
-            return float(text)
-        except ValueError:
-            pass
-        try:
-            parsed = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
-        except ValueError:
-            return None
-        if parsed.tzinfo is None:
-            return None
-        return parsed.timestamp()
-    return None
-
-
-def assess_marker(raw: str | None, now: int, max_hours: float, mode: int | None = None) -> dict[str, Any]:
-    """Judge a maintenance marker. Only status "active" mutes anything.
-
-    The marker is JSON with ``reason``, ``created_by`` and ``expires_at``
-    (epoch seconds or an ISO time with offset), optionally ``created_at`` and
-    ``jobs`` (list of job names; default all). An expired, malformed,
-    group/world-writable or over-long marker is ignored.
-    """
-    if raw is None:
-        return {"status": "absent"}
-    try:
-        data = json.loads(raw)
-    except ValueError:
-        return {"status": "invalid", "problem": "not valid JSON"}
-    if not isinstance(data, dict):
-        return {"status": "invalid", "problem": "not a JSON object"}
-    reason = str(data.get("reason", "")).strip()
-    creator = str(data.get("created_by", "")).strip()
-    if not reason or not creator or len(reason) > 300 or len(creator) > 100:
-        return {"status": "invalid", "problem": "reason and created_by are required (reason <= 300, created_by <= 100 chars)"}
-    expires = _parse_time(data.get("expires_at"))
-    if expires is None:
-        return {"status": "invalid", "problem": "expires_at is required (epoch or ISO time with offset)"}
-    created = _parse_time(data.get("created_at")) if data.get("created_at") is not None else None
-    if data.get("created_at") is not None and created is None:
-        return {"status": "invalid", "problem": "created_at is not a time"}
-    jobs = data.get("jobs")
-    if jobs is not None and not (isinstance(jobs, list) and all(isinstance(j, str) for j in jobs)):
-        return {"status": "invalid", "problem": "jobs must be a list of job names"}
-    if mode is not None and mode & 0o022:
-        return {"status": "invalid", "problem": "marker file is group or world writable"}
-    info = {"reason": reason, "created_by": creator, "expires_epoch": int(expires),
-            "jobs": jobs, "max_hours": max_hours}
-    limit = max_hours * HOUR
-    if expires - (created if created is not None else now) > limit or expires - now > limit:
-        return dict(info, status="too_long",
-                    problem=f"expiry is more than {max_hours:g} h away")
-    if expires <= now:
-        return dict(info, status="expired", problem="expired")
-    return dict(info, status="active")
+# The maintenance-marker judge moved to the shared watchdog_maintenance module
+# (0.5.8.4) unchanged; these names keep the zfs_replication API and its logger.
+_parse_time = parse_time
+assess_marker = shared_assess_marker
 
 
 def load_marker(config: Mapping[str, Any], now: int) -> dict[str, Any]:
-    path_text = str(config.get("maintenance_marker_file", DEFAULT_MARKER))
-    if not path_text:
-        return {"status": "absent"}
-    path = Path(path_text)
-    try:
-        mode = path.stat().st_mode
-        raw = path.read_text(encoding="utf-8")[:8192]
-    except FileNotFoundError:
-        return {"status": "absent"}
-    except OSError as exc:
-        result: dict[str, Any] = {"status": "invalid", "problem": f"unreadable: {exc.__class__.__name__}"}
-    else:
-        result = assess_marker(raw, now, float(config.get("maintenance_marker_max_hours", 12)), mode)
-    if result["status"] in {"invalid", "too_long", "expired"}:
-        LOG.warning("zfs_replication: maintenance marker %s ignored (%s): %s", path, result["status"],
-                    result.get("problem"))
-    return result
+    return shared_load_marker(config, now, default_file=DEFAULT_MARKER, default_max_hours=12,
+                              logger=LOG, label="zfs_replication")
 
 
 def _marker_applies(marker: Mapping[str, Any] | None, job: str) -> bool:
