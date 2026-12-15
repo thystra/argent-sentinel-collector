@@ -1,3 +1,37 @@
+## 0.5.8.5 (unreleased — abuse-report envelope sender)
+
+Not tagged, released or deployed. Approved for drafting by Alan on 15 Dec 2026
+(11:10 AM ET).
+
+### Fix: abuse reports set the envelope sender to `abuse_reporting.from`
+
+- The three abuse-report sendmail calls ran `sendmail -t -oi` as root, so
+  the envelope sender was the invoking user; on nidhoggur Postfix
+  `smtp_generic_maps` rewrites `root@nidhoggur` to
+  `postmaster@argentwolf.org`, and bounces went there instead of
+  `abuse_reporting.from`.
+- New shared helper `sendmail_argv(sendmail_path, abuse_reporting.from)` in
+  `src/collector.py`, used by the collector incident report, the collector
+  network escalation report and the hourly report batcher
+  (`src/report_batcher.py`). When `from` is a single valid address the
+  argv is `<sendmail> -f <from> -t -oi`; the address is its own argv
+  element and no shell is involved.
+- `from` counts as valid only when it is a single addr-spec: printable
+  ASCII, no whitespace or control characters, a dot-atom local part, a dotted
+  DNS domain, and at most 254 characters. Display names, angle brackets,
+  comma-separated lists and non-ASCII are rejected.
+- When `from` is missing or `null` the old argv is kept unchanged.
+  When it is set but invalid (including empty) the old argv is kept and a
+  WARNING is logged. The `From` header is unchanged.
+- The daily review digest (`src/review_digest.py`) and watchdog
+  notifications (`/usr/bin/mail`) are unchanged.
+
+### Rollback
+
+- Reinstall `0.5.8.4-1` (all four packages in one APT transaction on
+  nidhoggur; `common` and `agent` on hermod). No configuration or
+  state changes.
+
 ## 0.5.8.4 (Dovecot watchdog, shared maintenance markers)
 
 Released as tag `v0.5.8.4` at `830d7b98a67be3a8c6fd8e6002c3d821bf2ab81a`

@@ -67,7 +67,7 @@ except ModuleNotFoundError:
 
 LOG = logging.getLogger("argent-sentinel")
 UTC = dt.timezone.utc
-APP_VERSION = "0.5.8.4"
+APP_VERSION = "0.5.8.5"
 SCHEMA_VERSION = 9
 
 DEFAULTS: dict[str, Any] = {
@@ -1072,6 +1072,45 @@ def valid_email_header(value: str) -> bool:
         return False
     _, address = email.utils.parseaddr(value)
     return bool(address and "@" in address and len(address) <= 254)
+
+
+# Single addr-spec usable as a sendmail -f argument: dot-atom local part,
+# dotted DNS domain, printable ASCII only, at most 254 characters.
+ENVELOPE_SENDER_RE = re.compile(
+    r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
+    r"@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+)
+
+
+def sendmail_argv(sendmail_path: Any, envelope_from: Any) -> list[str]:
+    """Argv for an abuse-report sendmail call.
+
+    With a valid abuse_reporting.from the envelope sender is set with
+    "-f <address>" so bounces return to that address instead of the
+    invoking user (root, rewritten by Postfix smtp_generic_maps). The
+    address is its own argv element and no shell is involved. When from
+    is missing/None the legacy argv is kept silently; when it is set but
+    not a single valid addr-spec the legacy argv is kept and a warning is
+    logged.
+    """
+    argv = [str(sendmail_path), "-t", "-oi"]
+    if envelope_from is None:
+        return argv
+    value = envelope_from if isinstance(envelope_from, str) else str(envelope_from)
+    if (
+        len(value) <= 254
+        and value.isascii()
+        and not any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+        and ENVELOPE_SENDER_RE.fullmatch(value)
+    ):
+        return [str(sendmail_path), "-f", value, "-t", "-oi"]
+    LOG.warning(
+        "abuse_reporting.from is not a single valid email address (%r); "
+        "sending without -f, so the envelope sender stays the invoking user",
+        value[:254],
+    )
+    return argv
 
 
 def ensure_parent(path: Path, mode: int = 0o750) -> None:
@@ -5572,7 +5611,7 @@ class Collector:
         message.set_content("\n".join(body) + "\n")
         try:
             result = subprocess.run(
-                [str(settings["sendmail_path"]), "-t", "-oi"],
+                sendmail_argv(settings["sendmail_path"], settings.get("from")),
                 input=message.as_bytes(), capture_output=True,
                 timeout=int(settings["send_timeout_seconds"]), check=False,
             )
@@ -6213,7 +6252,7 @@ class Collector:
             xarf = self._xarf_attachment(incident, enrichment, activity, connections, hosts or sites, generated, evidence_lines, public_targets)
             message.add_attachment(json.dumps(xarf, indent=2, sort_keys=True, ensure_ascii=False).encode('utf-8'), maintype='application', subtype='json', filename='xarf.json')
         try:
-            result = subprocess.run([str(settings['sendmail_path']), '-t', '-oi'], input=message.as_bytes(), capture_output=True, timeout=int(settings['send_timeout_seconds']), check=False)
+            result = subprocess.run(sendmail_argv(settings['sendmail_path'], settings.get('from')), input=message.as_bytes(), capture_output=True, timeout=int(settings['send_timeout_seconds']), check=False)
         except (OSError, subprocess.TimeoutExpired) as exc:
             return ('failed', f'sendmail failed: {exc}', message_id)
         if result.returncode != 0:

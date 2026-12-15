@@ -779,11 +779,15 @@ class MaintainerScriptTests(unittest.TestCase):
 class ReleaseMetadataTests(unittest.TestCase):
     def test_changelog_documents_release_and_rollback(self) -> None:
         text = (ROOT / "CHANGELOG.md").read_text()
-        self.assertTrue(text.startswith("## 0.5.8.4"))
-        head = text.split("## 0.5.8.3", 1)[0]
-        self.assertIn("0.5.8.3-1", head)
-        self.assertIn("dovecot", head)
-        self.assertIn("argent-sentinel-maint", head)
+        self.assertTrue(text.startswith("## 0.5.8.5"))
+        head = text.split("## 0.5.8.4", 1)[0]
+        self.assertIn("0.5.8.4-1", head)
+        self.assertIn("envelope sender", head)
+        self.assertIn("-f", head)
+        dovecot = text.split("## 0.5.8.4", 1)[1].split("## 0.5.8.3", 1)[0]
+        self.assertIn("0.5.8.3-1", dovecot)
+        self.assertIn("dovecot", dovecot)
+        self.assertIn("argent-sentinel-maint", dovecot)
         prior = text.split("## 0.5.8.3", 1)[1].split("## 0.5.8.2", 1)[0]
         self.assertIn("0.5.8.2-1", prior)
         self.assertIn("#17", prior)
@@ -792,9 +796,9 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertIn("collector.json", prior)
 
     def test_version_files(self) -> None:
-        self.assertEqual("0.5.8.4", (ROOT / "VERSION").read_text().strip())
-        self.assertIn('APP_VERSION = "0.5.8.4"', (ROOT / "src/collector.py").read_text())
-        self.assertIn("0.5.8.4", (ROOT / "packaging/build_debs.py").read_text())
+        self.assertEqual("0.5.8.5", (ROOT / "VERSION").read_text().strip())
+        self.assertIn('APP_VERSION = "0.5.8.5"', (ROOT / "src/collector.py").read_text())
+        self.assertIn("0.5.8.5", (ROOT / "packaging/build_debs.py").read_text())
 
 
 if __name__ == "__main__":
